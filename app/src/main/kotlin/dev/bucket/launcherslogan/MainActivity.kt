@@ -241,8 +241,18 @@ private fun LauncherSloganApp(activity: MainActivity, model: LauncherAppViewMode
         }
     }
 
-    if (gateState.checking || !gateState.hookReady || !gateState.rootReady) {
-        EnvironmentGate(gateState, model::recheck)
+    if (!model.gateBypassed && (gateState.checking || !gateState.hookReady || !gateState.rootReady)) {
+        EnvironmentGate(
+            state = gateState,
+            onRefresh = model::recheck,
+            onEnterSettings = {
+                model.enterSettingsDespiteGate()
+                navigationJob?.cancel()
+                navigationJob = navigationScope.launch {
+                    pagerState.scrollToPage(1)
+                }
+            },
+        )
     } else {
         AnimatedContent(
             targetState = page,
@@ -294,6 +304,8 @@ private fun LauncherSloganApp(activity: MainActivity, model: LauncherAppViewMode
                                 reloading = model.reloadSourcePage == 1,
                                 onReload = { model.reloadSnapshot(1) },
                                 isSaving = model.busy,
+                                gateState = gateState,
+                                onRecheck = model::recheck,
                                 onAbout = model::openAbout,
                                 translucentPanelEnabled = model.translucentPanelEnabled,
                                 compactMenuEnabled = model.compactMenuEnabled,
@@ -447,6 +459,8 @@ private fun SettingsScreen(
     reloading: Boolean,
     onReload: () -> Unit,
     isSaving: Boolean,
+    gateState: GateState,
+    onRecheck: () -> Unit,
     onAbout: () -> Unit,
     translucentPanelEnabled: Boolean,
     compactMenuEnabled: Boolean,
@@ -484,8 +498,47 @@ private fun SettingsScreen(
                 overscrollEffect = null,
                 contentPadding = PaddingValues(bottom = 120.dp),
             ) {
+                if (!gateState.hookReady || !gateState.rootReady) {
+                    item(key = "environment-heading", contentType = "heading") {
+                        SectionTitle("运行环境", topPadding = 4.dp)
+                    }
+                    item(key = "environment-status", contentType = "environment-status") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
+                                    color = AppPalette.Surface,
+                                ),
+                            ) {
+                                GateRow(
+                                    title = "LSPosed 框架",
+                                    passed = gateState.hookReady,
+                                    summary = gateState.hookMessage,
+                                )
+                                InfoDivider()
+                                GateRow(
+                                    title = "Root 授权",
+                                    passed = gateState.rootReady,
+                                    summary = gateState.rootMessage,
+                                )
+                            }
+                            TextButton(
+                                text = if (gateState.checking) "正在检查" else "重新检查",
+                                onClick = onRecheck,
+                                enabled = !gateState.checking,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
                 item(key = "appearance-heading", contentType = "heading") {
-                    SectionTitle("菜单外观", topPadding = 4.dp)
+                    SectionTitle(
+                        "菜单外观",
+                        topPadding = if (!gateState.hookReady || !gateState.rootReady) 18.dp else 4.dp,
+                    )
                 }
                 item(key = "appearance", contentType = "settings-group") {
                     SettingsRows(4) { index ->
@@ -715,7 +768,11 @@ private fun EditScreen(
 
 
 @Composable
-private fun EnvironmentGate(state: GateState, onRefresh: () -> Unit) {
+private fun EnvironmentGate(
+    state: GateState,
+    onRefresh: () -> Unit,
+    onEnterSettings: () -> Unit,
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(AppPalette.Background)
             .statusBarsPadding().navigationBarsPadding(),
@@ -764,6 +821,11 @@ private fun EnvironmentGate(state: GateState, onRefresh: () -> Unit) {
                 onClick = onRefresh,
                 enabled = !state.checking,
                 modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+            )
+            TextButton(
+                text = "进入设置",
+                onClick = onEnterSettings,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             )
         }
     }

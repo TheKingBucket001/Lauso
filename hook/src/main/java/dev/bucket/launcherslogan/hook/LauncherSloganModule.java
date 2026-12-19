@@ -60,11 +60,11 @@ import io.github.libxposed.api.XposedInterface.HookHandle;
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
 
 public final class LauncherSloganModule extends XposedModule {
-    private static final String TAG = "LauncherSlogan";
-    private static final String LAUNCHER_PACKAGE = VerificationContract.LAUNCHER_PACKAGE;
+    static final String TAG = "LauncherSlogan";
+    static final String LAUNCHER_PACKAGE = VerificationContract.LAUNCHER_PACKAGE;
     private static final String POPUP_CLASS =
             "com.android.launcher3.popup.OplusPopupContainerWithArrow";
-    private static final String ROW_TAG = "dev.bucket.launcherslogan.row";
+    static final String ROW_TAG = "dev.bucket.launcherslogan.row";
     // The normal-menu row is laid out once before opening. Retain each native row's original
     // margin so the slogan may absorb its preceding divider reserve without moving the panel.
     private static final WeakHashMap<View, Integer> NORMAL_NATIVE_TOP_MARGINS =
@@ -111,35 +111,35 @@ public final class LauncherSloganModule extends XposedModule {
     private static final WeakHashMap<View, Float> COMPACT_NATIVE_ORIGINAL_ICON_TRANSLATIONS =
             new WeakHashMap<>();
     // Measured against the supplied iPhone context-menu reference, not the ColorOS template.
-    private static final int IPHONE_MENU_WIDTH_DP = 160;
-    private static final int IPHONE_SINGLE_ROW_DP = 32;
-    private static final float IPHONE_TEXT_SP = 11f;
-    private static final int IPHONE_SLOGAN_TOP_PADDING_DP = 6;
-    private static final int IPHONE_SLOGAN_BOTTOM_PADDING_DP = 5;
+    static final int IPHONE_MENU_WIDTH_DP = 160;
+    static final int IPHONE_SINGLE_ROW_DP = 32;
+    static final float IPHONE_TEXT_SP = 11f;
+    static final int IPHONE_SLOGAN_TOP_PADDING_DP = 6;
+    static final int IPHONE_SLOGAN_BOTTOM_PADDING_DP = 5;
     // The native row's CENTER_VERTICAL gravity aligns view boxes. On the target ColorOS font
     // the visible glyph center is 2-5px lower than its icon, so only the text is optically
     // raised by one density-independent pixel. Icons and hit bounds remain native.
-    private static final int IPHONE_NATIVE_TEXT_OPTICAL_RAISE_DP = 1;
+    static final int IPHONE_NATIVE_TEXT_OPTICAL_RAISE_DP = 1;
     // Visual comfort retains 65% of the slogan-to-native text gap, i.e. a 35% reduction.
     // It never changes the slogan font, wrapping, or upper optical padding.
-    private static final float VISUAL_COMFORT_GAP_SCALE = 0.65f;
-    private static final float VISUAL_COMFORT_RASTER_EDGE_ALLOWANCE_DP = 1.5f;
-    private static final int IPHONE_NATIVE_VERTICAL_PADDING_DP = 6;
+    static final float VISUAL_COMFORT_GAP_SCALE = 0.65f;
+    static final float VISUAL_COMFORT_RASTER_EDGE_ALLOWANCE_DP = 1.5f;
+    static final int IPHONE_NATIVE_VERTICAL_PADDING_DP = 6;
     // ColorOS regular rows use a much taller optical rhythm than the compact surface.
     // These values are derived from the native row text-gap baseline on the target launcher.
     private static final int NORMAL_SLOGAN_TOP_PADDING_DP = 18;
     private static final int NORMAL_SLOGAN_BOTTOM_PADDING_DP = 14;
-    private static final int IPHONE_TEXT_START_DP = 39;
+    static final int IPHONE_TEXT_START_DP = 39;
     // The icon consumes the left optical gutter. A smaller trailing inset centers
     // the icon-plus-wrapped-text group inside the panel without moving the shared
     // system icon column.
-    private static final int IPHONE_TEXT_END_DP = 16;
-    private static final int IPHONE_SYSTEM_ICON_DP = 19;
-    private static final int IPHONE_ICON_START_DP = 16;
+    static final int IPHONE_TEXT_END_DP = 16;
+    static final int IPHONE_SYSTEM_ICON_DP = 19;
+    static final int IPHONE_ICON_START_DP = 16;
     // Keep the 19dp icon slot aligned with native rows while making only the marker smaller.
-    private static final int SLOGAN_MARKER_INSET_DP = 5;
-    private static final int IPHONE_OUTER_VERTICAL_INSET_DP = 2;
-    private static final int IPHONE_PANEL_RADIUS_DP = 20;
+    static final int SLOGAN_MARKER_INSET_DP = 5;
+    static final int IPHONE_OUTER_VERTICAL_INSET_DP = 2;
+    static final int IPHONE_PANEL_RADIUS_DP = 20;
     private static final ViewOutlineProvider PANEL_OUTLINE = new ViewOutlineProvider() {
         @Override
         public void getOutline(View view, Outline outline) {
@@ -149,16 +149,16 @@ public final class LauncherSloganModule extends XposedModule {
     };
     // Apple-style glass keeps the background recognizable but mutes busy icon colors enough
     // for the foreground menu to remain legible without a full-screen blur.
-    private static final int IPHONE_PANEL_FILL_ALPHA = 246;
-    private static final int IPHONE_PANEL_FILL_ALPHA_LOW = 234;
-    private static final int IPHONE_PANEL_BORDER_ALPHA = 176;
-    private static final int IPHONE_PANEL_BORDER_DP = 2;
+    static final int IPHONE_PANEL_FILL_ALPHA = 246;
+    static final int IPHONE_PANEL_FILL_ALPHA_LOW = 234;
+    static final int IPHONE_PANEL_BORDER_ALPHA = 176;
+    static final int IPHONE_PANEL_BORDER_DP = 2;
     // White-on-white feedback is almost invisible on the translucent white panel. A pale blue
     // tint keeps the pressed rectangle readable without the heavy gray-blue look of a dark tint.
-    private static final int IPHONE_ROW_RIPPLE_ALPHA = 96;
-    private static final int IPHONE_ROW_RIPPLE_RED = 150;
-    private static final int IPHONE_ROW_RIPPLE_GREEN = 202;
-    private static final int IPHONE_ROW_RIPPLE_BLUE = 240;
+    static final int IPHONE_ROW_RIPPLE_ALPHA = 96;
+    static final int IPHONE_ROW_RIPPLE_RED = 150;
+    static final int IPHONE_ROW_RIPPLE_GREEN = 202;
+    static final int IPHONE_ROW_RIPPLE_BLUE = 240;
     // Oplus can restore its native structural drawable while it finishes opening the popup.
     // Guard only the opening window; a permanent listener would put work on every Launcher frame.
     private static final long MATERIAL_GUARD_DURATION_MS = 220L;
@@ -178,10 +178,24 @@ public final class LauncherSloganModule extends XposedModule {
             return;
         }
 
+        boolean legacyInstalled = installLegacyPopupHooks(param.getClassLoader());
+        boolean popupListInstalled = PopupListWindowHookHelper.install(
+                this, param.getClassLoader());
+        if (!legacyInstalled && !popupListInstalled) {
+            hookInstalled.set(false);
+            log(Log.ERROR, TAG, "No supported Launcher popup container found");
+            return;
+        }
+
+        installMenuContentHooks(param.getClassLoader());
+        installLauncherVerificationReceiver(param.getClassLoader());
+    }
+
+    private boolean installLegacyPopupHooks(ClassLoader classLoader) {
         final Class<?> popupClass;
         HookHandle reorderHook = null;
         try {
-            popupClass = Class.forName(POPUP_CLASS, false, param.getClassLoader());
+            popupClass = Class.forName(POPUP_CLASS, false, classLoader);
             Method reorderAndShow = popupClass.getDeclaredMethod("reorderAndShow", int.class);
             Method orientAboutObject = popupClass.getMethod("orientAboutObject");
             reorderHook = hook(reorderAndShow).intercept(chain -> {
@@ -208,27 +222,25 @@ public final class LauncherSloganModule extends XposedModule {
                 }
                 return chain.proceed();
             });
+        } catch (ClassNotFoundException ignored) {
+            return false;
         } catch (Throwable error) {
-            boolean rolledBack = true;
             if (reorderHook != null) {
                 try {
                     reorderHook.unhook();
                 } catch (Throwable rollbackError) {
-                    rolledBack = false;
                     log(Log.ERROR, TAG,
                             "Unable to roll back partial geometry hook; duplicate installation blocked",
                             rollbackError);
                 }
             }
-            if (rolledBack) hookInstalled.set(false);
-            log(Log.ERROR, TAG, "Launcher geometry hook installation failed", error);
-            return;
+            log(Log.WARN, TAG, "Legacy Launcher geometry hook unavailable", error);
+            return false;
         }
 
         installOptionalPopupMaterialHooks(popupClass);
-        installMenuContentHooks(param.getClassLoader());
-        installLauncherVerificationReceiver(param.getClassLoader());
         log(Log.INFO, TAG, "Hook installed for " + POPUP_CLASS + ".reorderAndShow(int)");
+        return true;
     }
 
     /** Optional material hooks must never block the core pre-measure geometry hook. */
@@ -387,6 +399,51 @@ public final class LauncherSloganModule extends XposedModule {
             installMoreFlatteningConstructorHook(
                     classLoader, shortcutBase, activityClass, itemInfoClass, entry);
         }
+        installSystemShortcutFlatteningConstructorHooks(
+                classLoader, shortcutBase, itemInfoClass, directEntries);
+    }
+
+    private void installSystemShortcutFlatteningConstructorHooks(
+            ClassLoader classLoader,
+            String shortcutBase,
+            Class<?> itemInfoClass,
+            String[] directEntries) {
+        try {
+            Class<?> systemShortcutClass = Class.forName(
+                    "com.android.launcher3.popup.SystemShortcut", false, classLoader);
+            Constructor<?> fiveArg = systemShortcutClass.getDeclaredConstructor(
+                    int.class, int.class, Context.class, itemInfoClass, View.class);
+            Constructor<?> threeArg = systemShortcutClass.getDeclaredConstructor(
+                    Context.class, itemInfoClass, View.class);
+            hookMoreConstructorIfMatchingEntry(fiveArg, shortcutBase, directEntries);
+            hookMoreConstructorIfMatchingEntry(threeArg, shortcutBase, directEntries);
+        } catch (Throwable error) {
+            log(Log.WARN, TAG, "Base SystemShortcut flattening hooks unavailable", error);
+        }
+    }
+
+    private void hookMoreConstructorIfMatchingEntry(
+            Constructor<?> constructor, String shortcutBase, String[] directEntries) {
+        hook(constructor).intercept(chain -> {
+            Object result = chain.proceed();
+            Object shortcut = chain.getThisObject();
+            String typeName = shortcut == null ? "" : shortcut.getClass().getName();
+            boolean matched = false;
+            for (String entry : directEntries) {
+                if ((shortcutBase + entry).equals(typeName)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) {
+                Context context = shortcutContext(shortcut);
+                if (context != null && MenuContentSettings.read(
+                        context, MenuContentSettings.DISABLE_LONG_PRESS_MENU)) {
+                    writeField(shortcut, "mMoreShortcut", true);
+                }
+            }
+            return result;
+        });
     }
 
     private void installMoreFlatteningConstructorHook(
@@ -458,6 +515,13 @@ public final class LauncherSloganModule extends XposedModule {
                     "getShortcutInfoList", Context.class, itemInfoClass);
             hook(shortcutList).intercept(chain -> hideDeepShortcuts()
                     ? Collections.emptyList() : chain.proceed());
+            try {
+                Method shortcutListWithLimit = populatorClass.getDeclaredMethod(
+                        "getShortcutInfoList", Context.class, itemInfoClass, int.class);
+                hook(shortcutListWithLimit).intercept(chain -> hideDeepShortcuts()
+                        ? Collections.emptyList() : chain.proceed());
+            } catch (NoSuchMethodException ignored) {
+            }
         } catch (Throwable error) {
             log(Log.WARN, TAG, "Deep-shortcut list hook unavailable", error);
         }
@@ -474,7 +538,7 @@ public final class LauncherSloganModule extends XposedModule {
         return target instanceof Context ? (Context) target : launcherApplicationContext();
     }
 
-    private static Context launcherApplicationContext() {
+    static Context launcherApplicationContext() {
         try {
             Class<?> activityThread = Class.forName("android.app.ActivityThread");
             Object application = activityThread.getMethod("currentApplication").invoke(null);
@@ -613,7 +677,7 @@ public final class LauncherSloganModule extends XposedModule {
         }
     }
 
-    private static void applyTranslucentPanelBackground(View container) {
+    static void applyTranslucentPanelBackground(View container) {
         Drawable applied = APPLIED_PANEL_BACKGROUNDS.get(container);
         if (applied == null) {
             GradientDrawable material = new GradientDrawable();
@@ -1355,7 +1419,7 @@ public final class LauncherSloganModule extends XposedModule {
     }
 
     /** Returns the bottom of the visible glyphs relative to a Layout, not its line box. */
-    private static int lineInkBottom(TextView view, android.text.Layout layout, int line) {
+    static int lineInkBottom(TextView view, android.text.Layout layout, int line) {
         return layout.getLineBaseline(line) + lineInkBounds(view, layout, line).bottom;
     }
 
@@ -2147,7 +2211,7 @@ public final class LauncherSloganModule extends XposedModule {
     }
 
     /** Injects a down/up Back pair with no artificial delay so the native popup owns cleanup. */
-    private static boolean injectFastBackKey() {
+    static boolean injectFastBackKey() {
         try {
             Class<?> inputManagerClass = Class.forName("android.hardware.input.InputManager");
             Method getInstance = findMethod(inputManagerClass, "getInstance");
@@ -2180,7 +2244,7 @@ public final class LauncherSloganModule extends XposedModule {
         return view.getVisibility() == View.VISIBLE && view.isShown();
     }
 
-    private static Method findMethod(Class<?> type, String name, Class<?>... parameterTypes) {
+    static Method findMethod(Class<?> type, String name, Class<?>... parameterTypes) {
         Class<?> current = type;
         while (current != null) {
             try {
@@ -2213,7 +2277,7 @@ public final class LauncherSloganModule extends XposedModule {
         throw new NoSuchFieldException(name);
     }
 
-    private static Object readFieldUnchecked(Object target, String name) {
+    static Object readFieldUnchecked(Object target, String name) {
         try {
             return readField(target, name);
         } catch (Throwable ignored) {
@@ -2221,7 +2285,7 @@ public final class LauncherSloganModule extends XposedModule {
         }
     }
 
-    private static void writeField(Object target, String name, Object value) {
+    static void writeField(Object target, String name, Object value) {
         Class<?> current = target.getClass();
         while (current != null) {
             try {
@@ -2238,7 +2302,7 @@ public final class LauncherSloganModule extends XposedModule {
         }
     }
 
-    private static String targetPackage(Object itemInfo) {
+    static String targetPackage(Object itemInfo) {
         if (itemInfo == null) {
             return null;
         }
@@ -2260,7 +2324,7 @@ public final class LauncherSloganModule extends XposedModule {
         return drawable;
     }
 
-    private static InsetDrawable smallCircle(Context context, int color, int insetDp) {
+    static InsetDrawable smallCircle(Context context, int color, int insetDp) {
         return new InsetDrawable(circle(color), dp(context, insetDp));
     }
 
@@ -2273,7 +2337,7 @@ public final class LauncherSloganModule extends XposedModule {
         }
     }
 
-    private static void configureMenuText(TextView text, SloganRule rule, boolean compact) {
+    static void configureMenuText(TextView text, SloganRule rule, boolean compact) {
         if (!compact) {
             text.setText(menuText(rule.getTitle(), rule.getSubtitle()));
             return;
@@ -2290,13 +2354,13 @@ public final class LauncherSloganModule extends XposedModule {
         text.setText(menuText(title, subtitle));
     }
 
-    private static android.text.TextPaint subtitlePaint(TextView text) {
+    static android.text.TextPaint subtitlePaint(TextView text) {
         android.text.TextPaint paint = new android.text.TextPaint(text.getPaint());
         paint.setTextSize(text.getTextSize() * 0.76f);
         return paint;
     }
 
-    private static String wrapByVisualWidth(
+    static String wrapByVisualWidth(
             String value, android.text.TextPaint paint, float maxWidth) {
         if (value == null || value.isEmpty() || maxWidth <= 0f) return value == null ? "" : value;
         StringBuilder result = new StringBuilder(value.length() + 8);
@@ -2341,7 +2405,7 @@ public final class LauncherSloganModule extends XposedModule {
         return "，。！？；：、）】》」』〉〕〗”’％%!?;:,.\"'\u00bb\u2019\u201d".indexOf(codePoint) >= 0;
     }
 
-    private static CharSequence menuText(CharSequence title, String subtitle) {
+    static CharSequence menuText(CharSequence title, String subtitle) {
         SpannableStringBuilder value = new SpannableStringBuilder(title);
         if (!subtitle.isEmpty()) {
             int start = value.length() + 1;
@@ -2353,13 +2417,13 @@ public final class LauncherSloganModule extends XposedModule {
         return value;
     }
 
-    private static String contentDescription(SloganRule rule) {
+    static String contentDescription(SloganRule rule) {
         return rule.getSubtitle().isEmpty()
                 ? rule.getTitle()
                 : rule.getTitle() + "，" + rule.getSubtitle();
     }
 
-    private static int dp(Context context, int value) {
+    static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 }

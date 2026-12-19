@@ -48,6 +48,8 @@ internal class LauncherAppViewModel(
 
     var gateState by mutableStateOf(GateState())
         private set
+    var gateBypassed by mutableStateOf(savedState.get<Boolean>(GATE_BYPASSED_KEY) == true)
+        private set
     var rules: List<SloganRule> by mutableStateOf(emptyList())
         private set
     var page by mutableStateOf(
@@ -122,7 +124,7 @@ internal class LauncherAppViewModel(
 
     /** Reloads stored values without restarting the launcher or repeating environment checks. */
     fun reloadSnapshot(sourcePage: Int) {
-        if (sourcePage !in 0..1 || !dataLoaded || gateState.checking || busy) return
+        if (sourcePage !in 0..1 || !dataLoaded || busy) return
         operation = Operation.RELOAD
         reloadSourcePage = sourcePage
         viewModelScope.launch {
@@ -156,6 +158,11 @@ internal class LauncherAppViewModel(
         disableBackdropBlurEnabled = snapshot.disableBackdropBlurEnabled
         menuContentEnabled = snapshot.menuContentEnabled
         dataLoaded = true
+    }
+
+    fun enterSettingsDespiteGate() {
+        gateBypassed = true
+        savedState[GATE_BYPASSED_KEY] = true
     }
 
     fun openEditor(rule: SloganRule?) {
@@ -271,8 +278,7 @@ internal class LauncherAppViewModel(
         )
     }
 
-    private fun canWrite() = dataLoaded && !gateState.checking
-        && gateState.hookReady && gateState.rootReady && !busy
+    private fun canWrite() = dataLoaded && !busy
 
     private fun runRootOperation(
         kind: Operation,
@@ -334,6 +340,7 @@ internal class LauncherAppViewModel(
     private companion object {
         const val PAGE_KEY = "lauso.page"
         const val EDITING_KEY = "lauso.editingPackageName"
+        const val GATE_BYPASSED_KEY = "lauso.gateBypassed"
     }
 }
 
