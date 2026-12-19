@@ -610,6 +610,11 @@ internal val MenuContentOptions = listOf(
         "隐藏“编辑”菜单项",
     ),
     MenuContentOption(
+        MenuContentSettings.HIDE_APP_UNINSTALL,
+        "隐藏卸载",
+        "隐藏“卸载”菜单项",
+    ),
+    MenuContentOption(
         MenuContentSettings.HIDE_SERVICE_CARD,
         "隐藏服务卡片",
         "隐藏“添加服务卡片”菜单项",

@@ -12,6 +12,7 @@ public final class MenuContentSettings {
     public static final String HIDE_APP_INFO = "hide_long_press_app_info";
     public static final String HIDE_APP_SHARE = "hide_long_press_app_share";
     public static final String HIDE_APP_EDIT = "hide_long_press_app_edit";
+    public static final String HIDE_APP_UNINSTALL = "hide_long_press_app_uninstall";
     public static final String HIDE_SERVICE_CARD = "hide_long_press_service_card";
 
     private static final String KEY_PREFIX = "bucket_launcher_slogan_menu_v1_";
@@ -52,6 +53,7 @@ public final class MenuContentSettings {
                 || HIDE_APP_INFO.equals(option)
                 || HIDE_APP_SHARE.equals(option)
                 || HIDE_APP_EDIT.equals(option)
+                || HIDE_APP_UNINSTALL.equals(option)
                 || HIDE_SERVICE_CARD.equals(option);
     }
 

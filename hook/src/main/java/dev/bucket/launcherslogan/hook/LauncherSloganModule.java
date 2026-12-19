@@ -336,6 +336,8 @@ public final class LauncherSloganModule extends XposedModule {
                 MenuContentSettings.HIDE_APP_SHARE);
         installExtraVisibilityHook(classLoader, shortcutBase + "AppEdit",
                 MenuContentSettings.HIDE_APP_EDIT);
+        installExtraVisibilityHook(classLoader, shortcutBase + "AppUninstall",
+                MenuContentSettings.HIDE_APP_UNINSTALL);
         installExtraVisibilityHook(classLoader, shortcutBase + "CardAdd",
                 MenuContentSettings.HIDE_SERVICE_CARD);
         installMoreFlatteningHooks(classLoader, shortcutBase);
