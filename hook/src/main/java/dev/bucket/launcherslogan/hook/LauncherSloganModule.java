@@ -89,6 +89,8 @@ public final class LauncherSloganModule extends XposedModule {
             new WeakHashMap<>();
     private static final WeakHashMap<View, Integer> APPLIED_ROW_RIPPLE_TOP_INSETS =
             new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> APPLIED_ROW_DARK_MODES =
+            new WeakHashMap<>();
     // ColorOS wraps the interactive rows in white structural containers (for example
     // system_shortcut_icons). They must be transparent when the outer panel becomes glass,
     // otherwise each wrapper paints a long rectangular white block over the surface.
@@ -97,6 +99,8 @@ public final class LauncherSloganModule extends XposedModule {
     private static final WeakHashMap<View, Float> ORIGINAL_STRUCTURAL_ELEVATIONS =
             new WeakHashMap<>();
     private static final WeakHashMap<View, Drawable> APPLIED_PANEL_BACKGROUNDS =
+            new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> APPLIED_PANEL_DARK_MODES =
             new WeakHashMap<>();
     private static final WeakHashMap<View, PopupMaterialGuard> MATERIAL_PRE_DRAW_GUARDS =
             new WeakHashMap<>();
@@ -613,7 +617,9 @@ public final class LauncherSloganModule extends XposedModule {
         // Keep this slot on the same horizontal centerline as Launcher's system icons.
         // The compact pass gives every icon the same 19dp slot; this inset then makes
         // the custom marker deliberately smaller without shifting it to the right.
-        icon.setBackground(smallCircle(context, Color.BLACK, SLOGAN_MARKER_INSET_DP));
+        int markerColor = PopupThemeHelper.resolveSloganMarkerColor(
+                context, text, PopupThemeHelper.isDarkMode(context));
+        icon.setBackground(smallCircle(context, markerColor, SLOGAN_MARKER_INSET_DP));
         // The custom row is the first item, so its own top divider would be above the
         // slogan. The boundary belongs to the first native system row below it.
         setDividerVisible(row, false);
@@ -680,29 +686,30 @@ public final class LauncherSloganModule extends XposedModule {
     }
 
     static void applyTranslucentPanelBackground(View container) {
+        applyTranslucentPanelBackground(container, container.getContext());
+    }
+
+    static void applyTranslucentPanelBackground(View container, Context themeContext) {
+        Context resolvedContext = themeContext != null ? themeContext : container.getContext();
+        boolean darkMode = PopupThemeHelper.isDarkMode(themeContext, container.getContext());
         Drawable applied = APPLIED_PANEL_BACKGROUNDS.get(container);
-        if (applied == null) {
-            GradientDrawable material = new GradientDrawable();
-            material.setShape(GradientDrawable.RECTANGLE);
-            // Keep the home screen sharp by default. The alpha lets the wallpaper tint the
-            // surface slightly, matching the iOS material without a full-screen blur layer.
-            material.setColors(new int[]{
-                    Color.argb(IPHONE_PANEL_FILL_ALPHA, 255, 255, 255),
-                    Color.argb(IPHONE_PANEL_FILL_ALPHA_LOW, 246, 249, 255),
-                    Color.argb(IPHONE_PANEL_FILL_ALPHA, 255, 255, 255),
-            });
-            material.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-            // A restrained white edge catches the glass highlight without creating another
-            // opaque panel or changing the hit bounds of any menu row.
-            material.setStroke(dp(container.getContext(), IPHONE_PANEL_BORDER_DP),
-                    Color.argb(IPHONE_PANEL_BORDER_ALPHA, 255, 255, 255));
-            material.setCornerRadius(dp(container.getContext(), IPHONE_PANEL_RADIUS_DP));
-            applied = material;
+        Boolean appliedDark = APPLIED_PANEL_DARK_MODES.get(container);
+        if (applied == null || appliedDark == null || appliedDark != darkMode) {
+            applied = PopupThemeHelper.createTranslucentPanelDrawable(resolvedContext, darkMode);
             APPLIED_PANEL_BACKGROUNDS.put(container, applied);
+            APPLIED_PANEL_DARK_MODES.put(container, darkMode);
         }
         if (container.getBackground() != applied) {
             container.setBackground(applied);
         }
+    }
+
+    static void clearAppliedPanelBackground(View container) {
+        if (container == null) {
+            return;
+        }
+        APPLIED_PANEL_BACKGROUNDS.remove(container);
+        APPLIED_PANEL_DARK_MODES.remove(container);
     }
 
     /**
@@ -734,9 +741,11 @@ public final class LauncherSloganModule extends XposedModule {
         ORIGINAL_ROW_FOREGROUNDS.remove(view);
         APPLIED_ROW_FOREGROUNDS.remove(view);
         APPLIED_ROW_RIPPLE_TOP_INSETS.remove(view);
+        APPLIED_ROW_DARK_MODES.remove(view);
         ORIGINAL_STRUCTURAL_BACKGROUNDS.remove(view);
         ORIGINAL_STRUCTURAL_ELEVATIONS.remove(view);
         APPLIED_PANEL_BACKGROUNDS.remove(view);
+        APPLIED_PANEL_DARK_MODES.remove(view);
         if (!(view instanceof ViewGroup)) return;
         ViewGroup group = (ViewGroup) view;
         for (int index = 0; index < group.getChildCount(); index++) {
@@ -1046,21 +1055,23 @@ public final class LauncherSloganModule extends XposedModule {
         }
         row.setBackgroundColor(Color.TRANSPARENT);
         int boundedTopInset = Math.max(0, topInset);
+        boolean darkMode = PopupThemeHelper.isDarkMode(row.getContext());
         Drawable ripple = APPLIED_ROW_FOREGROUNDS.get(row);
         Integer appliedTopInset = APPLIED_ROW_RIPPLE_TOP_INSETS.get(row);
-        if (ripple == null || appliedTopInset == null || appliedTopInset != boundedTopInset) {
+        Boolean appliedDark = APPLIED_ROW_DARK_MODES.get(row);
+        if (ripple == null
+                || appliedTopInset == null || appliedTopInset != boundedTopInset
+                || appliedDark == null || appliedDark != darkMode) {
             Drawable mask = new InsetDrawable(new ColorDrawable(Color.WHITE),
                     0, boundedTopInset, 0, 0);
             ripple = new RippleDrawable(
-                    ColorStateList.valueOf(Color.argb(
-                            IPHONE_ROW_RIPPLE_ALPHA,
-                            IPHONE_ROW_RIPPLE_RED,
-                            IPHONE_ROW_RIPPLE_GREEN,
-                            IPHONE_ROW_RIPPLE_BLUE)),
+                    ColorStateList.valueOf(
+                            PopupThemeHelper.resolveRowRippleColor(row.getContext(), darkMode)),
                     null,
                     mask);
             APPLIED_ROW_FOREGROUNDS.put(row, ripple);
             APPLIED_ROW_RIPPLE_TOP_INSETS.put(row, boundedTopInset);
+            APPLIED_ROW_DARK_MODES.put(row, darkMode);
         }
         if (row.getForeground() != ripple) row.setForeground(ripple);
     }
@@ -1537,7 +1548,9 @@ public final class LauncherSloganModule extends XposedModule {
             iconParams.topMargin = 0;
             iconParams.bottomMargin = 0;
             icon.setLayoutParams(iconParams);
-            icon.setBackground(smallCircle(context, Color.BLACK, SLOGAN_MARKER_INSET_DP));
+            int markerColor = PopupThemeHelper.resolveSloganMarkerColor(
+                    context, sloganText, PopupThemeHelper.isDarkMode(context));
+            icon.setBackground(smallCircle(context, markerColor, SLOGAN_MARKER_INSET_DP));
             // The marker remains in the same x slot as the native icon. Its y position
             // follows the measured text block, rather than the full row, so a large title
             // plus a smaller subtitle looks centered in both compact and regular menus.
@@ -2340,8 +2353,16 @@ public final class LauncherSloganModule extends XposedModule {
     }
 
     static void configureMenuText(TextView text, SloganRule rule, boolean compact) {
+        Context context = text.getContext();
+        int subtitleColor = PopupThemeHelper.resolveSubtitleTextColor(
+                context, PopupThemeHelper.isDarkMode(context), text.getCurrentTextColor());
+        configureMenuText(text, rule, compact, subtitleColor);
+    }
+
+    static void configureMenuText(
+            TextView text, SloganRule rule, boolean compact, int subtitleColor) {
         if (!compact) {
-            text.setText(menuText(rule.getTitle(), rule.getSubtitle()));
+            text.setText(menuText(rule.getTitle(), rule.getSubtitle(), subtitleColor));
             return;
         }
 
@@ -2353,7 +2374,7 @@ public final class LauncherSloganModule extends XposedModule {
                 - IPHONE_TEXT_START_DP - IPHONE_TEXT_END_DP);
         String title = wrapByVisualWidth(rule.getTitle(), text.getPaint(), availableWidth);
         String subtitle = wrapByVisualWidth(rule.getSubtitle(), subtitlePaint(text), availableWidth);
-        text.setText(menuText(title, subtitle));
+        text.setText(menuText(title, subtitle, subtitleColor));
     }
 
     static android.text.TextPaint subtitlePaint(TextView text) {
@@ -2408,15 +2429,40 @@ public final class LauncherSloganModule extends XposedModule {
     }
 
     static CharSequence menuText(CharSequence title, String subtitle) {
+        return menuText(title, subtitle, PopupThemeHelper.DEFAULT_LIGHT_SUBTITLE_COLOR);
+    }
+
+    static CharSequence menuText(CharSequence title, String subtitle, int subtitleColor) {
         SpannableStringBuilder value = new SpannableStringBuilder(title);
         if (!subtitle.isEmpty()) {
             int start = value.length() + 1;
             value.append('\n').append(subtitle);
             value.setSpan(new RelativeSizeSpan(0.76f), start, value.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            value.setSpan(new ForegroundColorSpan(Color.rgb(103, 114, 130)), start, value.length(),
+            value.setSpan(new ForegroundColorSpan(subtitleColor), start, value.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return value;
+    }
+
+    static void updateSubtitleColor(TextView text, int subtitleColor) {
+        CharSequence current = text.getText();
+        if (!(current instanceof Spanned)) {
+            return;
+        }
+        SpannableStringBuilder updated = new SpannableStringBuilder(current);
+        ForegroundColorSpan[] spans = updated.getSpans(
+                0, updated.length(), ForegroundColorSpan.class);
+        if (spans == null || spans.length == 0) {
+            return;
+        }
+        for (ForegroundColorSpan span : spans) {
+            int start = updated.getSpanStart(span);
+            int end = updated.getSpanEnd(span);
+            int flags = updated.getSpanFlags(span);
+            updated.removeSpan(span);
+            updated.setSpan(new ForegroundColorSpan(subtitleColor), start, end, flags);
+        }
+        text.setText(updated);
     }
 
     static String contentDescription(SloganRule rule) {

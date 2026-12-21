@@ -22,6 +22,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -60,7 +61,11 @@ final class PopupListWindowHookHelper {
             new WeakHashMap<>();
     private static final WeakHashMap<Object, PopupStyleConfig> MANAGED_ADAPTERS =
             new WeakHashMap<>();
-    private static final WeakHashMap<View, Boolean> TRANSLUCENT_PANELS =
+    private static final WeakHashMap<View, WeakReference<Context>> TRANSLUCENT_PANELS =
+            new WeakHashMap<>();
+    private static final WeakHashMap<View, Drawable> APPLIED_RIPPLE_FOREGROUNDS =
+            new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> APPLIED_RIPPLE_DARK_MODES =
             new WeakHashMap<>();
     private static final WeakHashMap<AdapterView.OnItemClickListener, Boolean> WRAPPED_LISTENERS =
             new WeakHashMap<>();
@@ -226,7 +231,8 @@ final class PopupListWindowHookHelper {
                 Object result = chain.proceed();
                 Object panel = chain.getThisObject();
                 if (panel instanceof View && TRANSLUCENT_PANELS.containsKey(panel)) {
-                    applyTranslucentRoundPanel((View) panel);
+                    WeakReference<Context> ctxRef = TRANSLUCENT_PANELS.get(panel);
+                    applyTranslucentRoundPanel((View) panel, ctxRef == null ? null : ctxRef.get());
                 }
                 return result;
             });
@@ -236,7 +242,8 @@ final class PopupListWindowHookHelper {
                 Object result = chain.proceed();
                 Object panel = chain.getThisObject();
                 if (panel instanceof View && TRANSLUCENT_PANELS.containsKey(panel)) {
-                    applyTranslucentRoundPanel((View) panel);
+                    WeakReference<Context> ctxRef = TRANSLUCENT_PANELS.get(panel);
+                    applyTranslucentRoundPanel((View) panel, ctxRef == null ? null : ctxRef.get());
                 }
                 return result;
             });
@@ -277,11 +284,12 @@ final class PopupListWindowHookHelper {
         }
 
         boolean listChanged = false;
+        SloganRowViews sloganViews = null;
         List<Object> updatedItems = new ArrayList<>(currentItems.size() + 1);
         if (rule != null) {
-            View sloganRow = buildPopupListSloganRow(
+            sloganViews = buildPopupListSloganRow(
                     context, rule, compact, visualComfort, translucent);
-            Object sloganItem = createCustomPopupItem(sloganRow, compact ? 0 : -99);
+            Object sloganItem = createCustomPopupItem(sloganViews.row, compact ? 0 : -99);
             if (sloganItem != null) {
                 updatedItems.add(sloganItem);
                 listChanged = true;
@@ -316,7 +324,9 @@ final class PopupListWindowHookHelper {
         Object adapter = readAdapter(popupListWindow);
         if (adapter != null) {
             MANAGED_ADAPTERS.put(adapter, new PopupStyleConfig(
-                    compact, translucent, visualComfort, rule != null));
+                    compact, translucent, visualComfort, rule != null,
+                    sloganViews == null ? null : sloganViews.text,
+                    sloganViews == null ? null : sloganViews.icon));
         }
     }
 
@@ -345,9 +355,9 @@ final class PopupListWindowHookHelper {
         boolean translucent = MenuMaterialSettings.readPanel(context);
         boolean compact = MenuMaterialSettings.readCompact(context);
         configurePanelView(readFieldValue(popupListWindow, resolveMainPanelField(popupListWindow.getClass())),
-                translucent);
+                context, translucent);
         configurePanelView(readFieldValue(popupListWindow, resolveSubPanelField(popupListWindow.getClass())),
-                translucent);
+                context, translucent);
 
         configureRecyclerView(readFieldValue(popupListWindow, resolveMainRecyclerField(popupListWindow.getClass())),
                 context, translucent, compact);
@@ -355,16 +365,17 @@ final class PopupListWindowHookHelper {
                 context, translucent, compact);
     }
 
-    private static void configurePanelView(Object panelObj, boolean translucent) {
+    private static void configurePanelView(Object panelObj, Context themeContext, boolean translucent) {
         if (!(panelObj instanceof View)) {
             return;
         }
         View panel = (View) panelObj;
         if (translucent) {
-            TRANSLUCENT_PANELS.put(panel, Boolean.TRUE);
-            applyTranslucentRoundPanel(panel);
+            TRANSLUCENT_PANELS.put(panel, themeContext == null ? null : new WeakReference<>(themeContext));
+            applyTranslucentRoundPanel(panel, themeContext);
         } else {
             TRANSLUCENT_PANELS.remove(panel);
+            LauncherSloganModule.clearAppliedPanelBackground(panel);
         }
     }
 
@@ -386,9 +397,9 @@ final class PopupListWindowHookHelper {
         }
     }
 
-    private static void applyTranslucentRoundPanel(View panel) {
+    private static void applyTranslucentRoundPanel(View panel, Context themeContext) {
         disableRoundFrameBlur(panel);
-        LauncherSloganModule.applyTranslucentPanelBackground(panel);
+        LauncherSloganModule.applyTranslucentPanelBackground(panel, themeContext);
         panel.setClipToOutline(true);
         if (panel.getOutlineProvider() != POPUP_PANEL_OUTLINE) {
             panel.setOutlineProvider(POPUP_PANEL_OUTLINE);
@@ -539,14 +550,16 @@ final class PopupListWindowHookHelper {
         Object mainPanel = readFieldValue(popupListWindow, resolveMainPanelField(popupListWindow.getClass()));
         if (mainPanel instanceof View) {
             TRANSLUCENT_PANELS.remove(mainPanel);
+            LauncherSloganModule.clearAppliedPanelBackground((View) mainPanel);
         }
         Object subPanel = readFieldValue(popupListWindow, resolveSubPanelField(popupListWindow.getClass()));
         if (subPanel instanceof View) {
             TRANSLUCENT_PANELS.remove(subPanel);
+            LauncherSloganModule.clearAppliedPanelBackground((View) subPanel);
         }
     }
 
-    private static View buildPopupListSloganRow(
+    private static SloganRowViews buildPopupListSloganRow(
             Context context,
             SloganRule rule,
             boolean compact,
@@ -560,6 +573,11 @@ final class PopupListWindowHookHelper {
         row.setFocusable(false);
         row.setContentDescription(LauncherSloganModule.contentDescription(rule));
         row.setBackgroundColor(Color.TRANSPARENT);
+
+        boolean darkMode = PopupThemeHelper.isDarkMode(context);
+        int primaryColor = PopupThemeHelper.resolvePrimaryTextColor(context, darkMode);
+        int subtitleColor = PopupThemeHelper.resolveSubtitleTextColor(
+                context, darkMode, primaryColor);
 
         int horizontalStart = LauncherSloganModule.dp(context,
                 compact ? LauncherSloganModule.IPHONE_ICON_START_DP : NORMAL_HORIZONTAL_PADDING_DP);
@@ -579,14 +597,14 @@ final class PopupListWindowHookHelper {
         iconParams.setMarginEnd(iconGap);
         icon.setLayoutParams(iconParams);
         icon.setBackground(LauncherSloganModule.smallCircle(
-                context, Color.BLACK, LauncherSloganModule.SLOGAN_MARKER_INSET_DP));
+                context, primaryColor, LauncherSloganModule.SLOGAN_MARKER_INSET_DP));
         row.addView(icon);
 
         TextView text = new TextView(context);
         text.setIncludeFontPadding(false);
         text.setLineSpacing(0f, 1f);
         text.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        text.setTextColor(Color.rgb(26, 26, 26));
+        text.setTextColor(primaryColor);
         text.setSingleLine(false);
         text.setHorizontallyScrolling(false);
         text.setMaxLines(Integer.MAX_VALUE);
@@ -595,7 +613,7 @@ final class PopupListWindowHookHelper {
 
         int availableTextWidth;
         if (compact) {
-            LauncherSloganModule.configureMenuText(text, rule, true);
+            LauncherSloganModule.configureMenuText(text, rule, true, subtitleColor);
             availableTextWidth = LauncherSloganModule.dp(context,
                     LauncherSloganModule.IPHONE_MENU_WIDTH_DP
                             - LauncherSloganModule.IPHONE_TEXT_START_DP
@@ -610,7 +628,7 @@ final class PopupListWindowHookHelper {
                     rule.getTitle(), text.getPaint(), availableTextWidth);
             String subtitle = LauncherSloganModule.wrapByVisualWidth(
                     rule.getSubtitle(), LauncherSloganModule.subtitlePaint(text), availableTextWidth);
-            text.setText(LauncherSloganModule.menuText(title, subtitle));
+            text.setText(LauncherSloganModule.menuText(title, subtitle, subtitleColor));
         }
 
         int topPadding = LauncherSloganModule.dp(context, compact
@@ -657,7 +675,7 @@ final class PopupListWindowHookHelper {
         if (translucent) {
             applyCustomRippleForeground(row);
         }
-        return row;
+        return new SloganRowViews(row, text, icon);
     }
 
     private static int computeCompactSloganRowHeight(
@@ -752,6 +770,8 @@ final class PopupListWindowHookHelper {
         if (!(titleView instanceof TextView)) {
             return;
         }
+        TextView title = (TextView) titleView;
+        syncSloganColorsFromNativeTitle(config, context, title);
 
         if (config.translucent) {
             itemView.setBackgroundColor(Color.TRANSPARENT);
@@ -789,7 +809,6 @@ final class PopupListWindowHookHelper {
             }
         }
 
-        TextView title = (TextView) titleView;
         title.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, LauncherSloganModule.IPHONE_TEXT_SP);
         title.setIncludeFontPadding(false);
@@ -797,21 +816,59 @@ final class PopupListWindowHookHelper {
                 context, LauncherSloganModule.IPHONE_NATIVE_TEXT_OPTICAL_RAISE_DP));
     }
 
-    private static void applyCustomRippleForeground(View row) {
-        Drawable existing = row.getForeground();
-        if (existing instanceof RippleDrawable) {
+    /**
+     * Reuses the actual neutral foreground color rendered on a native COUI menu item so the
+     * injected slogan row matches dark/light OEM themes even if resource names change.
+     */
+    private static void syncSloganColorsFromNativeTitle(
+            PopupStyleConfig config, Context context, TextView nativeTitle) {
+        if (config.syncedNativeColor || config.sloganTextRef == null) {
             return;
         }
-        Drawable mask = new ColorDrawable(Color.WHITE);
-        RippleDrawable ripple = new RippleDrawable(
-                ColorStateList.valueOf(Color.argb(
-                        LauncherSloganModule.IPHONE_ROW_RIPPLE_ALPHA,
-                        LauncherSloganModule.IPHONE_ROW_RIPPLE_RED,
-                        LauncherSloganModule.IPHONE_ROW_RIPPLE_GREEN,
-                        LauncherSloganModule.IPHONE_ROW_RIPPLE_BLUE)),
-                null,
-                mask);
-        row.setForeground(ripple);
+        TextView sloganText = config.sloganTextRef.get();
+        if (sloganText == null) {
+            return;
+        }
+        int nativeColor = nativeTitle.getCurrentTextColor();
+        if (!PopupThemeHelper.isNeutralColor(nativeColor)) {
+            return;
+        }
+        boolean darkMode = PopupThemeHelper.isDarkMode(context);
+        if (config.translucent && !PopupThemeHelper.matchesForegroundPolarity(nativeColor, darkMode)) {
+            return;
+        }
+        config.syncedNativeColor = true;
+        if (sloganText.getCurrentTextColor() == nativeColor) {
+            return;
+        }
+        sloganText.setTextColor(nativeColor);
+        View sloganIcon = config.sloganIconRef == null ? null : config.sloganIconRef.get();
+        if (sloganIcon != null) {
+            sloganIcon.setBackground(LauncherSloganModule.smallCircle(
+                    context, nativeColor, LauncherSloganModule.SLOGAN_MARKER_INSET_DP));
+        }
+        int subtitleColor = PopupThemeHelper.resolveSubtitleTextColor(
+                context, darkMode, nativeColor);
+        LauncherSloganModule.updateSubtitleColor(sloganText, subtitleColor);
+    }
+
+    private static void applyCustomRippleForeground(View row) {
+        Context context = row.getContext();
+        boolean darkMode = PopupThemeHelper.isDarkMode(context);
+        Drawable applied = APPLIED_RIPPLE_FOREGROUNDS.get(row);
+        Boolean appliedDark = APPLIED_RIPPLE_DARK_MODES.get(row);
+        if (applied == null || appliedDark == null || appliedDark != darkMode) {
+            Drawable mask = new ColorDrawable(Color.WHITE);
+            applied = new RippleDrawable(
+                    ColorStateList.valueOf(PopupThemeHelper.resolveRowRippleColor(context, darkMode)),
+                    null,
+                    mask);
+            APPLIED_RIPPLE_FOREGROUNDS.put(row, applied);
+            APPLIED_RIPPLE_DARK_MODES.put(row, darkMode);
+        }
+        if (row.getForeground() != applied) {
+            row.setForeground(applied);
+        }
     }
 
     private static Object createCustomPopupItem(View customView, int groupId) {
@@ -1054,18 +1111,40 @@ final class PopupListWindowHookHelper {
         return LauncherSloganModule.launcherApplicationContext();
     }
 
+    private static final class SloganRowViews {
+        final View row;
+        final TextView text;
+        final View icon;
+
+        SloganRowViews(View row, TextView text, View icon) {
+            this.row = row;
+            this.text = text;
+            this.icon = icon;
+        }
+    }
+
     private static final class PopupStyleConfig {
         final boolean compact;
         final boolean translucent;
         final boolean visualComfort;
         final boolean hasSlogan;
+        final WeakReference<TextView> sloganTextRef;
+        final WeakReference<View> sloganIconRef;
+        boolean syncedNativeColor;
 
         PopupStyleConfig(
-                boolean compact, boolean translucent, boolean visualComfort, boolean hasSlogan) {
+                boolean compact,
+                boolean translucent,
+                boolean visualComfort,
+                boolean hasSlogan,
+                TextView sloganText,
+                View sloganIcon) {
             this.compact = compact;
             this.translucent = translucent;
             this.visualComfort = visualComfort;
             this.hasSlogan = hasSlogan;
+            this.sloganTextRef = sloganText == null ? null : new WeakReference<>(sloganText);
+            this.sloganIconRef = sloganIcon == null ? null : new WeakReference<>(sloganIcon);
         }
     }
 }
