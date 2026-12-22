@@ -4,7 +4,7 @@
 
 # LauSo
 
-**ColorOS Launcher 长按菜单标语模块**
+**ColorOS 16 的系统桌面长按菜单标语模块**
 
 [![Release](https://img.shields.io/github/v/release/TheKingBucket001/Lauso?display_name=tag&label=release&color=brightgreen)](https://github.com/TheKingBucket001/Lauso/releases/latest)
 [![CI](https://github.com/TheKingBucket001/Lauso/actions/workflows/android.yml/badge.svg?branch=main)](https://github.com/TheKingBucket001/Lauso/actions/workflows/android.yml)
@@ -17,7 +17,7 @@
 
 ## 项目简介
 
-LauSo 是为 ColorOS 系统桌面设计的 LSPosed 模块。它在应用图标长按菜单中加入可按应用配置的标语，并提供菜单外观与系统菜单项管理。
+LauSo 是为 ColorOS 16 系统桌面设计的 LSPosed 模块。它在应用图标长按菜单中加入可按应用配置的标语，并提供菜单外观与系统菜单项管理。
 
 **仅兼容 ColorOS 16，不支持其他系统版本。**
 
