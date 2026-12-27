@@ -32,6 +32,21 @@ LauSo 是为 ColorOS 16 系统桌面设计的 LSPosed 模块。它在应用图�
 - LSPosed 作用域仅选择系统桌面 **`com.android.launcher`**。
 - 其他系统、机型和桌面版本未经完整验证；玻璃效果也会受系统能力及背景来源影响。
 
+## 效果展示
+
+LauSo 让应用专属文字自然融入系统桌面的长按菜单：既能保留完整的信息层次，也能呈现简洁利落的操作面板。
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="assets/showcase/long-press-layered.png" alt="LauSo 完整呈现效果：主标语、副标语与系统操作分区清晰显示" /></td>
+    <td align="center" width="50%"><img src="assets/showcase/long-press-concise.jpg" alt="LauSo 简洁呈现效果：主标语、副标语与系统操作紧凑清晰显示" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>完整呈现</strong><br />主标语、副标语与系统操作分区清晰显示。</td>
+    <td align="center"><strong>简洁呈现</strong><br />在更轻巧的版面中保留核心信息与操作。</td>
+  </tr>
+</table>
+
 ## 从旧版升级
 
 > [!IMPORTANT]
@@ -97,26 +112,6 @@ adb shell content call --uri content://bk.launcher.lauso.status --method debug_s
 ```
 
 更多操作见 `scripts/debug-control.mjs` 的 `status`、`get`、`set` 和 `apply` 命令。写入必须指定设备、预期 APK 摘要和输出目录；`apply` 接受带原修订号的完整配置，发生冲突时先读取最新配置，不自动覆盖。
-
-## 已知边界
-
-当前测试仍观察到部分慢帧，尚未证明整体帧率或实际功耗改善。玻璃效果、快速滑动与回弹的表现会随设备和系统环境变化；如遇异常，请附上具体场景反馈。
-
-## 开发约定
-
-所有新功能遵循 [框架契约](FRAMEWORK.md)：共享配置模型、单一原子存储、受限的只读 Provider、Launcher 后台快照缓存和统一诊断。数据模型、存储格式及跨进程接口的变更必须一并验证，不在 UI 或 Hook 中另建存储通道。
-
-本地完整验收使用 Node 24+、JDK 21+ 和项目要求的 Android SDK：
-
-```sh
-node scripts/verify-local.mjs --sdk /path/to/Android/Sdk
-```
-
-默认构建 Release 并核验签名，需配置项目原签名；普通开发可加 `--variant debug`，加 `--plan` 只查看任务。结果、日志和冻结 APK 保存在新建的 `build/local-verification/run-*` 目录。本地检查与设备、视觉、性能验收分别进行。
-
-版本更新说明位于 `release-notes/<Tag>.md`。发布 Tag 必须使用 SSH 签名，并通过 GitHub 的签名验证；主仓库和 LSPosed 镜像遵循同一要求。
-
-界面使用 Jetpack Compose 与 [Miuix](https://github.com/compose-miuix-ui/miuix)。本地组件的来源、许可证和适配说明见[滚动组件说明](app/src/main/kotlin/bk/launcher/lauso/scroll/UPSTREAM.md)与[开关组件说明](app/src/main/kotlin/bk/launcher/lauso/ui/glass/UPSTREAM.md)。
 
 ## 问题反馈
 
