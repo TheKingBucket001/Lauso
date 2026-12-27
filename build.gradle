@@ -13,10 +13,11 @@ tasks.register('writeModuleBoundaryReport') {
     def reportFile = layout.buildDirectory.file('reports/module-boundaries.json')
     outputs.file(reportFile)
     outputs.upToDateWhen { false }
+    def boundaryModules = [':app', ':hook', ':shared'].collect { project(it) }
     doLast {
         def projectsReport = [:]
-        [':app', ':hook', ':shared'].each { projectPath ->
-            def module = project(projectPath)
+        boundaryModules.each { module ->
+            def projectPath = module.path
             def declared = []
             ['implementation', 'api', 'compileOnly', 'runtimeOnly'].each { name ->
                 module.configurations.findByName(name)?.dependencies?.each { dependency ->

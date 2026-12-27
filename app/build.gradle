@@ -53,15 +53,15 @@ def prepareXposedR8Library = tasks.register('prepareXposedR8Library') {
 }
 
 android {
-    namespace 'dev.bucket.launcherslogan'
+    namespace = 'bk.launcher.lauso'
     compileSdk 37
 
     defaultConfig {
-        applicationId 'dev.bucket.launcherslogan'
+        applicationId 'bk.launcher.lauso'
         minSdk 26
         targetSdk 36
-        versionCode 11
-        versionName '0.7.0'
+        versionCode 12
+        versionName '1.0.0'
     }
 
     signingConfigs {
@@ -71,10 +71,10 @@ android {
                 storePassword releaseStorePassword
                 keyAlias releaseKeyAlias
                 keyPassword releaseKeyPassword
-                enableV1Signing false
-                enableV2Signing true
-                enableV3Signing true
-                enableV4Signing false
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
             }
         }
     }
@@ -82,11 +82,11 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            shrinkResources true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             proguardFile xposedR8LibraryDir.get().file('framework.pro').asFile
             if (hasReleaseSigning) {
-                signingConfig signingConfigs.getByName('release')
+                signingConfig = signingConfigs.getByName('release')
             }
         }
     }
@@ -99,8 +99,8 @@ android {
     }
 
     buildFeatures {
-        compose true
-        buildConfig true
+        compose = true
+        buildConfig = true
     }
 
     compileOptions {

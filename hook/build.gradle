@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'dev.bucket.launcherslogan.hook'
+    namespace = 'bk.launcher.lauso.hook'
     compileSdk 37
     enableKotlin = false
     androidResources.enable = false
@@ -14,7 +14,7 @@ android {
     }
 
     buildFeatures {
-        buildConfig false
+        buildConfig = false
     }
 
     compileOptions {
@@ -26,4 +26,5 @@ android {
 dependencies {
     implementation project(':shared')
     compileOnly files('../local-libs/libxposed-api-102.0.0.aar')
+    compileOnly 'androidx.annotation:annotation:1.11.0'
 }

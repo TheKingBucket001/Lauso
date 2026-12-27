@@ -1,1 +1,1 @@
--keep,allowoptimization class dev.bucket.launcherslogan.ModuleStatusProvider { *; }
+-keep,allowoptimization class bk.launcher.lauso.ModuleStatusProvider { *; }

@@ -2,9 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <permission
-        android:name="dev.bucket.launcherslogan.permission.VERIFY_LAUNCHER"
+        android:name="bk.launcher.lauso.permission.VERIFY_LAUNCHER"
         android:protectionLevel="signature" />
-    <uses-permission android:name="dev.bucket.launcherslogan.permission.VERIFY_LAUNCHER" />
+    <uses-permission android:name="bk.launcher.lauso.permission.VERIFY_LAUNCHER" />
+    <!-- Back callbacks are enabled on API 33+; older systems ignore this attribute. -->
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
@@ -13,7 +14,14 @@
         android:description="@string/module_description"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/module_name"
-        android:theme="@style/ModuleTheme">
+        android:theme="@style/ModuleTheme"
+        tools:targetApi="33">
+        <!-- Cross-UID Launcher reads require export; call() checks the Binder UID. -->
+        <provider
+            android:name=".ConfigurationProvider"
+            android:authorities="bk.launcher.lauso.config"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
         <!-- LSPosed IT's Manager uses these legacy keys for package discovery. -->
         <meta-data
             android:name="xposedmodule"
@@ -26,6 +34,7 @@
             android:resource="@array/xposed_scope" />
         <activity
             android:name=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -36,11 +45,13 @@
                 <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
             </intent-filter>
         </activity>
+        <!-- Handshake/debug methods each check the Binder UID before accessing state. -->
         <provider
             android:name=".ModuleStatusProvider"
-            android:authorities="dev.bucket.launcherslogan.status"
+            android:authorities="bk.launcher.lauso.status"
             android:exported="true"
-            android:grantUriPermissions="false" />
+            android:grantUriPermissions="false"
+            tools:ignore="ExportedContentProvider" />
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
@@ -50,7 +61,7 @@
                 android:name="androidx.emoji2.text.EmojiCompatInitializer"
                 tools:node="remove" />
             <meta-data
-                android:name="dev.bucket.launcherslogan.PlatformEmojiInitializer"
+                android:name="bk.launcher.lauso.PlatformEmojiInitializer"
                 android:value="androidx.startup" />
         </provider>
     </application>

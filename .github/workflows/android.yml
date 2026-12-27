@@ -21,9 +21,6 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Test release verification
-        run: node --test scripts/*.test.mjs
-
       - name: Require a GitHub-verified SSH release tag
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -35,10 +32,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: zulu
-          java-version: '17'
-
-      - name: Check text input boundaries
-        run: node scripts/test-ui-host.mjs
+          java-version: '21'
 
       - uses: android-actions/setup-android@v3
         with:
@@ -46,18 +40,6 @@ jobs:
 
       - name: Install Android platform
         run: sdkmanager 'platforms;android-37.0' 'build-tools;35.0.0'
-
-      - name: Check Root process timeouts and cleanup
-        run: node scripts/test-root-host.mjs "$ANDROID_HOME"
-
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
-
-      - name: Build and lint non-release change
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: |
-          ./gradlew :app:assembleDebug :app:lintDebug writeModuleBoundaryReport -PboundaryVariant=debug --no-daemon
-          node scripts/verify-module-boundaries.mjs --report build/reports/module-boundaries.json --hook-aar hook/build/outputs/aar/hook-debug.aar --apk app/build/outputs/apk/debug/app-debug.apk
 
       - name: Restore formal release signing configuration
         if: startsWith(github.ref, 'refs/tags/v')
@@ -80,51 +62,71 @@ jobs:
           echo "RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> "$GITHUB_ENV"
           echo "RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
 
-      - name: Build and lint formal release
+      - name: Run shared local verification
+        env:
+          VERIFY_VARIANT: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug' }}
+        run: node scripts/verify-local.mjs --variant "$VERIFY_VARIANT" --sdk "$ANDROID_HOME" --output build/local-verification/ci
+
+      - name: Prepare the verified release artifact
         if: startsWith(github.ref, 'refs/tags/v')
+        id: release
         run: |
-          ./gradlew :app:checkReleaseSigning :app:assembleRelease :app:lintRelease :hook:lintRelease :shared:lintRelease writeModuleBoundaryReport --no-daemon
-          node scripts/verify-module-boundaries.mjs --report build/reports/module-boundaries.json --hook-aar hook/build/outputs/aar/hook-release.aar --apk app/build/outputs/apk/release/app-release.apk
-
-      - name: Set up JVM for Compose interaction checks
-        uses: actions/setup-java@v4
-        with:
-          distribution: zulu
-          java-version: '21'
-
-      - name: Check card press and scroll cancellation
-        run: node scripts/test-press-host.mjs "$ANDROID_HOME"
-
-      - name: Verify formal APK signature and metadata
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          set -euo pipefail
-          apk=app/build/outputs/apk/release/app-release.apk
-          build_tools="$ANDROID_HOME/build-tools/35.0.0"
-          test -s "$apk"
-          test -x "$build_tools/apksigner"
-          test -x "$build_tools/aapt"
-          certs=$("$build_tools/apksigner" verify --verbose --print-certs "$apk" 2>&1)
-          printf '%s\n' "$certs"
-          certificate=$(printf '%s\n' "$certs" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p' | tr '[:upper:]' '[:lower:]')
-          test "$certificate" = 'ff14ab0eb57ec01d1c5092f4326d45b23cc363053b6e210e3382236a58c224e7'
-          "$build_tools/aapt" dump badging "$apk" | grep -F "package: name='dev.bucket.launcherslogan'"
-          "$build_tools/aapt" dump badging "$apk" | grep -F "versionName='${GITHUB_REF_NAME#v}'"
-          version_code=$(sed -nE 's/^ *versionCode ([0-9]+).*$/\1/p' app/build.gradle)
-          test -n "$version_code"
-          "$build_tools/aapt" dump badging "$apk" | grep -F "versionCode='$version_code'"
-
-      - name: Rename release APK
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: mv app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/LauSo-${{ github.ref_name }}.apk
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, constants, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+          import { basename, dirname, join, resolve } from 'node:path';
+          const root = resolve('build/local-verification/ci');
+          const report = JSON.parse(readFileSync(join(root, 'result.json'), 'utf8'));
+          assert.equal(report.schema, 1, 'Unsupported verification report');
+          assert.equal(report.passed, true, 'Local verification did not pass');
+          assert.equal(report.variant, 'release', 'Release requires release verification');
+          assert.equal(report.inputsUnchanged, true, 'Verification inputs changed');
+          assert.ok(Array.isArray(report.artifacts) && report.artifacts.length === 1, 'Expected one verified APK');
+          const tag = process.env.GITHUB_REF_NAME;
+          assert.equal(tag, `v${report.metadata?.versionName}`, 'Tag differs from verified APK version');
+          assert.equal(basename(tag), tag, 'Release tag must be a filename component');
+          assert.ok(!/[\\\r\n]/.test(tag), 'Invalid release tag filename');
+          const artifact = report.artifacts[0], source = resolve(artifact.path);
+          assert.equal(dirname(source), root, 'APK must be frozen in this verification directory');
+          assert.ok(source.endsWith('.apk'), 'Verified artifact is not an APK');
+          assert.match(artifact.sha256, /^[a-f0-9]{64}$/);
+          const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+          const bytes = readFileSync(source);
+          assert.equal(bytes.length, artifact.bytes, 'APK size differs from verification');
+          assert.equal(digest(bytes), artifact.sha256, 'APK digest differs from verification');
+          const target = join(root, 'release', `LauSo-${tag}.apk`);
+          mkdirSync(dirname(target), { recursive: true });
+          copyFileSync(source, target, constants.COPYFILE_EXCL);
+          assert.equal(digest(readFileSync(target)), artifact.sha256, 'Release copy digest differs');
+          appendFileSync(process.env.GITHUB_OUTPUT, `apk=${target}\n`, 'utf8');
+          NODE
 
       - name: Upload release APK
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: LauSo-${{ github.ref_name }}
-          path: app/build/outputs/apk/release/LauSo-${{ github.ref_name }}.apk
+          path: ${{ steps.release.outputs.apk }}
           if-no-files-found: error
+
+      - name: Upload local verification report and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-verification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/local-verification/ci/result.json
+            build/local-verification/ci/*.log
+            build/local-verification/ci/menu-lens/**/result.json
+            build/local-verification/ci/menu-lifecycle/result.json
+            build/local-verification/ci/configuration/**/result.json
+            build/local-verification/ci/repository-compile/repository-audit.json
+            build/switch-drag-host/**/result.json
+            build/overscroll-range-host/**/result.json
+            build/ptr-pointer-host/**/result.json
+            build/glass-source-registration-host/**/result.json
+          if-no-files-found: warn
 
   publish:
     needs: verify

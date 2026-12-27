@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'dev.bucket.launcherslogan.shared'
+    namespace = 'bk.launcher.lauso.shared'
     compileSdk 37
     enableKotlin = false
     androidResources.enable = false
@@ -13,7 +13,7 @@ android {
     }
 
     buildFeatures {
-        buildConfig false
+        buildConfig = false
     }
 
     compileOptions {
