@@ -90,6 +90,7 @@ internal class LauncherAppViewModel(
     private var appliedSettingsSnapshot: ModuleConfig? = null
     var settingsReadFailed by mutableStateOf(false)
         private set
+    private var settingsFailureGeneration = 0L
     private var storageWriteBlocked by mutableStateOf(ConfigurationRepository.isWriteBlocked)
     val settingsAvailable get() = dataLoaded
     val canManageSettings get() = dataLoaded && !settingsReadFailed && !storageWriteBlocked && !gateState.checking
@@ -116,10 +117,10 @@ internal class LauncherAppViewModel(
             try {
                 message(DebugRuntime.toggle(context))
             } catch (cancelled: CancellationException) {
-                settingsReadFailed = true
+                recordSettingsFailure()
                 throw cancelled
             } catch (_: Exception) {
-                settingsReadFailed = true
+                recordSettingsFailure()
                 message("调试模式保存失败，请重新读取配置", long = true)
             } finally {
                 debugModeChanging = false
@@ -141,9 +142,7 @@ internal class LauncherAppViewModel(
         verificationJob = viewModelScope.launch {
             var snapshotRead = false
             try {
-                applySettingsSnapshot(runInterruptible(Dispatchers.IO) {
-                    readSettingsSnapshot(allowMigrationRetry)
-                })
+                readAndApplySettingsSnapshot(allowMigrationRetry)
                 snapshotRead = true
 
                 val (root, hookReady) = supervisorScope {
@@ -168,7 +167,7 @@ internal class LauncherAppViewModel(
                         else root.message.ifBlank { "Root 授权未通过" },
                 ))
             } catch (cancelled: CancellationException) {
-                if (!snapshotRead) settingsReadFailed = true
+                if (!snapshotRead) recordSettingsFailure()
                 publishGateState(GateState(
                     checking = false,
                     hookMessage = "环境检测已取消，请重新检查",
@@ -178,7 +177,7 @@ internal class LauncherAppViewModel(
                 throw cancelled
             } catch (_: Exception) {
                 DebugRuntime.event("environment_failed", "snapshotRead=$snapshotRead")
-                if (!snapshotRead) settingsReadFailed = true
+                if (!snapshotRead) recordSettingsFailure()
                 publishGateState(GateState(
                     checking = false,
                     hookMessage = if (snapshotRead) "环境检测失败，请重新检查" else "设置读取失败，请重新检查",
@@ -195,11 +194,11 @@ internal class LauncherAppViewModel(
         reloadSourcePage = sourcePage
         viewModelScope.launch {
             try {
-                applySettingsSnapshot(runInterruptible(Dispatchers.IO) { readSettingsSnapshot(true) })
+                readAndApplySettingsSnapshot(allowMigrationRetry = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                settingsReadFailed = true
+                recordSettingsFailure()
                 DebugRuntime.event("settings_read_failed", "reloadPage=$sourcePage")
                 message("设置读取失败，请重试", long = true)
             } finally {
@@ -216,12 +215,27 @@ internal class LauncherAppViewModel(
             ConfigurationRepository.read(context)
         }
 
+    private suspend fun readAndApplySettingsSnapshot(allowMigrationRetry: Boolean): ModuleConfig {
+        val failureGeneration = settingsFailureGeneration
+        val snapshot = runInterruptible(Dispatchers.IO) { readSettingsSnapshot(allowMigrationRetry) }
+        if (snapshot.revision >= snapshotRevision) {
+            applySettingsSnapshot(snapshot)
+            // Only this explicit read can recover its preceding failures, including an equal snapshot.
+            if (settingsFailureGeneration == failureGeneration) settingsReadFailed = false
+        }
+        return snapshot
+    }
+
+    private fun recordSettingsFailure() {
+        settingsFailureGeneration++
+        settingsReadFailed = true
+    }
+
     private fun applySettingsSnapshot(snapshot: ModuleConfig) {
         if (snapshot.revision < snapshotRevision) return
         if (page == Page.EDIT && snapshot.revision != editorRevision) editorNeedsReload = true
         dataLoaded = true
-        settingsReadFailed = false
-        // A confirmed reload still clears a prior failure, even when the snapshot is unchanged.
+        // Subscription and save delivery update values without recovering a failed operation.
         if (snapshot == appliedSettingsSnapshot) return
         appliedSettingsSnapshot = snapshot
         snapshotRevision = snapshot.revision
@@ -249,9 +263,8 @@ internal class LauncherAppViewModel(
         operation = Operation.RELOAD
         viewModelScope.launch {
             try {
-                val snapshot = runInterruptible(Dispatchers.IO) { readSettingsSnapshot(true) }
+                val snapshot = readAndApplySettingsSnapshot(allowMigrationRetry = true)
                 check(snapshot.revision >= snapshotRevision) { "Configuration revision moved backwards" }
-                applySettingsSnapshot(snapshot)
                 val latest = originalPackage?.let { name -> snapshot.rules.firstOrNull { it.packageName == name } }
                 if (originalPackage != null && latest == null) {
                     editorNeedsReload = true
@@ -262,7 +275,7 @@ internal class LauncherAppViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                settingsReadFailed = true
+                recordSettingsFailure()
                 editorNeedsReload = true
                 message("设置读取失败，当前草稿已保留，请重试", long = true)
             } finally {
@@ -420,11 +433,11 @@ internal class LauncherAppViewModel(
                 DebugRuntime.event("configuration_commit", "operation=$kind;revision=${next.revision}")
                 onSuccess()
             } catch (cancelled: CancellationException) {
-                settingsReadFailed = true
+                recordSettingsFailure()
                 if (kind == Operation.RULE) editorNeedsReload = true
                 throw cancelled
             } catch (error: Exception) {
-                settingsReadFailed = true
+                recordSettingsFailure()
                 if (kind == Operation.RULE) editorNeedsReload = true
                 DebugRuntime.event("configuration_commit_failed", "operation=$kind;error=${error.javaClass.simpleName}")
                 message(if (error is ConfigurationCommitUnconfirmedException) {
