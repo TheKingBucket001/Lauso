@@ -15,3 +15,10 @@ signing.properties
 *.pfx
 *.apk
 *.aab
+
+# Local engineering material; not part of the public APK source tree.
+AGENTS.md
+FRAMEWORK.md
+release-notes/
+scripts/
+local-libs/miuix-kmp-0.9.3/

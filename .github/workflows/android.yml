@@ -2,46 +2,50 @@ name: Android CI
 
 on:
   push:
-    branches:
-      - '**'
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  build:
     runs-on: ubuntu-latest
+    env:
+      BUILD_TYPE: ${{ startsWith(github.ref, 'refs/tags/v') && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-
-      - name: Require a GitHub-verified SSH release tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/verify-release-tag.mjs --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
-          test -s "release-notes/$GITHUB_REF_NAME.md"
-
       - uses: actions/setup-java@v4
         with:
           distribution: zulu
           java-version: '21'
-
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-
-      - name: Install Android platform
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;35.0.0'
-
-      - name: Restore formal release signing configuration
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;35.0.0'
+      - name: Verify the signed release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+          tag, repo = os.environ['GITHUB_REF_NAME'], os.environ['GITHUB_REPOSITORY']
+          assert re.fullmatch(r'v[0-9][0-9A-Za-z.+-]*', tag), 'Invalid release tag'
+          def api(path): return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/git/{path}']))
+          ref = api(f'ref/tags/{tag}')['object']
+          assert ref['type'] == 'tag', 'An annotated tag is required'
+          obj = api(f'tags/{ref["sha"]}')
+          assert obj['tag'] == tag and obj['object']['type'] == 'commit' and obj['object']['sha'] == os.environ['GITHUB_SHA']
+          verified = obj['verification']
+          assert verified['verified'] and verified['reason'] == 'valid' and verified['signature'].startswith('-----BEGIN SSH SIGNATURE-----')
+          assert api(f'ref/tags/{tag}')['object'] == ref, 'Tag moved during verification'
+          Path('release-tag.json').write_text(json.dumps({'tag': tag, 'object': ref['sha'], 'commit': obj['object']['sha']}))
+          PY
+      - name: Configure release signing
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -50,112 +54,95 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${RELEASE_KEYSTORE_BASE64:?RELEASE_KEYSTORE_BASE64 is required}"
-          : "${RELEASE_STORE_PASSWORD:?RELEASE_STORE_PASSWORD is required}"
-          : "${RELEASE_KEY_ALIAS:?RELEASE_KEY_ALIAS is required}"
-          : "${RELEASE_KEY_PASSWORD:?RELEASE_KEY_PASSWORD is required}"
+          : "${RELEASE_KEYSTORE_BASE64:?}" "${RELEASE_STORE_PASSWORD:?}" "${RELEASE_KEY_ALIAS:?}" "${RELEASE_KEY_PASSWORD:?}"
           mkdir -p .local
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > .local/lauso-release.keystore
-          test -s .local/lauso-release.keystore
-          echo "RELEASE_STORE_FILE=$GITHUB_WORKSPACE/.local/lauso-release.keystore" >> "$GITHUB_ENV"
-          echo "RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
-
-      - name: Run shared local verification
-        env:
-          VERIFY_VARIANT: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug' }}
-        run: node scripts/verify-local.mjs --variant "$VERIFY_VARIANT" --sdk "$ANDROID_HOME" --output build/local-verification/ci
-
-      - name: Prepare the verified release artifact
-        if: startsWith(github.ref, 'refs/tags/v')
-        id: release
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > .local/release.keystore
+          printf 'RELEASE_STORE_FILE=%s/.local/release.keystore\nRELEASE_STORE_PASSWORD=%s\nRELEASE_KEY_ALIAS=%s\nRELEASE_KEY_PASSWORD=%s\n' "$GITHUB_WORKSPACE" "$RELEASE_STORE_PASSWORD" "$RELEASE_KEY_ALIAS" "$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
+      - name: Build and lint
+        run: bash ./gradlew ":app:assemble$BUILD_TYPE" ":app:lint$BUILD_TYPE" ":hook:lint$BUILD_TYPE" ":shared:lint$BUILD_TYPE" --no-daemon
+      - name: Check and freeze APK
         run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { createHash } from 'node:crypto';
-          import { appendFileSync, constants, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
-          import { basename, dirname, join, resolve } from 'node:path';
-          const root = resolve('build/local-verification/ci');
-          const report = JSON.parse(readFileSync(join(root, 'result.json'), 'utf8'));
-          assert.equal(report.schema, 1, 'Unsupported verification report');
-          assert.equal(report.passed, true, 'Local verification did not pass');
-          assert.equal(report.variant, 'release', 'Release requires release verification');
-          assert.equal(report.inputsUnchanged, true, 'Verification inputs changed');
-          assert.ok(Array.isArray(report.artifacts) && report.artifacts.length === 1, 'Expected one verified APK');
-          const tag = process.env.GITHUB_REF_NAME;
-          assert.equal(tag, `v${report.metadata?.versionName}`, 'Tag differs from verified APK version');
-          assert.equal(basename(tag), tag, 'Release tag must be a filename component');
-          assert.ok(!/[\\\r\n]/.test(tag), 'Invalid release tag filename');
-          const artifact = report.artifacts[0], source = resolve(artifact.path);
-          assert.equal(dirname(source), root, 'APK must be frozen in this verification directory');
-          assert.ok(source.endsWith('.apk'), 'Verified artifact is not an APK');
-          assert.match(artifact.sha256, /^[a-f0-9]{64}$/);
-          const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-          const bytes = readFileSync(source);
-          assert.equal(bytes.length, artifact.bytes, 'APK size differs from verification');
-          assert.equal(digest(bytes), artifact.sha256, 'APK digest differs from verification');
-          const target = join(root, 'release', `LauSo-${tag}.apk`);
-          mkdirSync(dirname(target), { recursive: true });
-          copyFileSync(source, target, constants.COPYFILE_EXCL);
-          assert.equal(digest(readFileSync(target)), artifact.sha256, 'Release copy digest differs');
-          appendFileSync(process.env.GITHUB_OUTPUT, `apk=${target}\n`, 'utf8');
-          NODE
-
-      - name: Upload release APK
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
+          set -euo pipefail
+          variant="${BUILD_TYPE,,}"
+          mapfile -t apks < <(find "app/build/outputs/apk/$variant" -maxdepth 1 -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "${apks[0]}" > signature.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "${apks[0]}" > metadata.txt
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          signature, gradle = Path('signature.txt').read_text(), Path('app/build.gradle').read_text()
+          metadata = re.findall(r'^package: (.*)$', Path('metadata.txt').read_text(), re.M)
+          assert len(metadata) == 1
+          fields = dict(re.findall(r"(\w+)='([^']*)'", metadata[0]))
+          version = re.search(r"versionName\s+'([^']+)'", gradle)[1]
+          assert fields['name'] == re.search(r"applicationId\s+'([^']+)'", gradle)[1]
+          assert fields['versionName'] == version and fields['versionCode'] == re.search(r'versionCode\s+(\d+)', gradle)[1]
+          if os.environ['BUILD_TYPE'] == 'Release':
+              assert os.environ['GITHUB_REF_NAME'] == 'v' + version
+              assert [line for line in signature.splitlines() if line.startswith('Number of signers:')] == ['Number of signers: 1']
+              certificates = [line for line in signature.splitlines() if 'certificate SHA-256 digest:' in line and not line.startswith('Source Stamp Signer')]
+              assert len(certificates) == 1
+              match = re.fullmatch(r'(Signer #1|V2 Signer:|V3\.0 Signer:(?: \(minSdkVersion=(\d+)(?: \(dev release=true\))?, maxSdkVersion=(\d+)\))?) certificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*', certificates[0])
+              assert match and match[1] != 'V2 Signer:' and match[4].lower() == 'ff14ab0eb57ec01d1c5092f4326d45b23cc363053b6e210e3382236a58c224e7'
+              assert match[2] is None or int(match[2]) <= int(match[3]) <= 2147483647
+              for scheme in [2, 3]:
+                  assert signature.splitlines().count(f'Verified using v{scheme} scheme (APK Signature Scheme v{scheme}): true') == 1
+          PY
+          mkdir artifact
+          name="LauSo-debug.apk"
+          if test "$BUILD_TYPE" = Release; then name="LauSo-$GITHUB_REF_NAME.apk"; cp release-tag.json artifact/; fi
+          cp "${apks[0]}" "artifact/$name"
+          (cd artifact && sha256sum ./*.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
         with:
-          name: LauSo-${{ github.ref_name }}
-          path: ${{ steps.release.outputs.apk }}
+          name: LauSo-${{ github.sha }}
+          path: artifact/
           if-no-files-found: error
 
-      - name: Upload local verification report and logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: local-verification-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            build/local-verification/ci/result.json
-            build/local-verification/ci/*.log
-            build/local-verification/ci/menu-lens/**/result.json
-            build/local-verification/ci/menu-lifecycle/result.json
-            build/local-verification/ci/configuration/**/result.json
-            build/local-verification/ci/repository-compile/repository-audit.json
-            build/switch-drag-host/**/result.json
-            build/overscroll-range-host/**/result.json
-            build/ptr-pointer-host/**/result.json
-            build/glass-source-registration-host/**/result.json
-          if-no-files-found: warn
-
   publish:
-    needs: verify
+    needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: '24'
-
-      - name: Recheck SSH tag before publishing
+          name: LauSo-${{ github.sha }}
+          path: artifact
+      - name: Verify tag and publish with Release text
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/verify-release-tag.mjs --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
-
-      - name: Download verified release APK
-        uses: actions/download-artifact@v4
-        with:
-          name: LauSo-${{ github.ref_name }}
-          path: release
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: LauSo ${{ github.ref_name }}
-          body_path: release-notes/${{ github.ref_name }}.md
-          files: release/LauSo-${{ github.ref_name }}.apk
-          fail_on_unmatched_files: true
+        run: |
+          cd artifact
+          sha256sum -c SHA256SUMS
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          expected = json.loads(Path('release-tag.json').read_text())
+          tag, repo = expected['tag'], os.environ['GITHUB_REPOSITORY']
+          assert tag == os.environ['GITHUB_REF_NAME']
+          def gh(*args): return subprocess.check_output(['gh', *args], text=True)
+          def api(path): return json.loads(gh('api', f'repos/{repo}/{path}'))
+          ref = api(f'git/ref/tags/{tag}')['object']
+          assert ref['type'] == 'tag' and ref['sha'] == expected['object']
+          obj = api(f'git/tags/{ref["sha"]}')
+          assert obj['object']['type'] == 'commit' and obj['object']['sha'] == expected['commit'] == os.environ['GITHUB_SHA'] and obj['tag'] == tag
+          verification = obj['verification']
+          assert verification['verified'] and verification['reason'] == 'valid' and verification['signature'].startswith('-----BEGIN SSH SIGNATURE-----')
+          assert api(f'git/ref/tags/{tag}')['object'] == ref, 'Tag moved during verification'
+          releases = json.loads(gh('api', '--paginate', '--slurp', f'repos/{repo}/releases?per_page=100'))
+          matches = [release for page in releases for release in page if release['tag_name'] == tag]
+          assert len(matches) <= 1
+          if not matches:
+              gh('release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--title', f'LauSo {tag}', '--notes', '')
+              matches = [api(f'releases/tags/{tag}')]
+          release = matches[0]
+          assert release['draft'], 'Refusing to replace an existing public release'
+          gh('release', 'upload', tag, f'LauSo-{tag}.apk', '--repo', repo)
+          if (release.get('body') or '').strip():
+              gh('release', 'edit', tag, '--repo', repo, '--draft=false')
+          else:
+              print('APK uploaded to draft; add the approved Release text before publishing.')
+          PY
