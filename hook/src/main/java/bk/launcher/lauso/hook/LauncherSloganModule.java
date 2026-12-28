@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.animation.Animator;
 import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.text.SpannableStringBuilder;
@@ -111,8 +112,6 @@ public final class LauncherSloganModule extends XposedModule {
     private static final WeakHashMap<View, PopupMaterialGuard> MATERIAL_PRE_DRAW_GUARDS =
             new WeakHashMap<>();
     private static final WeakHashMap<Object, Float> ORIGINAL_BLUR_ALPHA =
-            new WeakHashMap<>();
-    private static final WeakHashMap<Object, Boolean> ORIGINAL_ADD_BLUR =
             new WeakHashMap<>();
     private static final WeakHashMap<Object, PopupMaterialBinding> POPUP_MATERIAL_SESSIONS =
             new WeakHashMap<>();
@@ -283,6 +282,8 @@ public final class LauncherSloganModule extends XposedModule {
 
     /** Optional material hooks must never block the core pre-measure geometry hook. */
     private void installOptionalPopupMaterialHooks(Class<?> popupClass) {
+        installPopupBackdropAnimationHook(popupClass.getClassLoader());
+        installPopupDragHook(popupClass);
         try {
             Method onCreateOpenAnimation = popupClass.getDeclaredMethod(
                     "onCreateOpenAnimation", AnimatorSet.class);
@@ -328,6 +329,7 @@ public final class LauncherSloganModule extends XposedModule {
                     "onCreateCloseAnimation", AnimatorSet.class);
             hook(onCreateCloseAnimation).intercept(chain -> {
                 Object popup = chain.getThisObject();
+                beginPopupMaterialClose(popup);
                 PopupMaterialBinding material = POPUP_MATERIAL_SESSIONS.get(popup);
                 try {
                     // getOpenCloseAnimator(false, ...) restores popup_container_background
@@ -359,6 +361,64 @@ public final class LauncherSloganModule extends XposedModule {
         // A parameterless late closeComplete cannot identify the opening it belongs to.
         // Cleanup is owned by the captured animator generation and the panel detach listener.
         HookDiagnostics.installation("material.cleanup", null);
+    }
+
+    private void installPopupDragHook(Class<?> popupClass) {
+        try {
+            ClassLoader loader = popupClass.getClassLoader();
+            Class<?> dragObject = Class.forName(
+                    "com.android.launcher3.DropTarget$DragObject", false, loader);
+            Class<?> dragOptions = Class.forName(
+                    "com.android.launcher3.dragndrop.DragOptions", false, loader);
+            hook(popupClass.getDeclaredMethod("onDragStart", dragObject, dragOptions))
+                    .intercept(chain -> {
+                        beginPopupMaterialClose(chain.getThisObject());
+                        return chain.proceed();
+                    });
+            HookDiagnostics.installation("material.drag", null);
+        } catch (Throwable error) {
+            HookDiagnostics.installation("material.drag", error);
+            log(Log.WARN, TAG, "Drag material hook unavailable", error);
+        }
+    }
+
+    private void installPopupBackdropAnimationHook(ClassLoader loader) {
+        try {
+            Class<?> blurClass = Class.forName(
+                    "com.android.launcher3.popup.PopupBlurView", false, loader);
+            hook(blurClass.getDeclaredMethod("createBlurAnim", boolean.class)).intercept(chain -> {
+                // Keep the native blur-service and animator lifecycle, including its close
+                // callbacks. Only the visual alpha is suppressed for our current owner.
+                Object animation = chain.proceed();
+                try {
+                    constrainPopupBackdropAnimation(chain.getThisObject(), animation);
+                } catch (RuntimeException | LinkageError error) {
+                    HookDiagnostics.failure("material.backdrop_animation", error);
+                    log(Log.WARN, TAG, "Unable to constrain popup backdrop animation", error);
+                }
+                return animation;
+            });
+            HookDiagnostics.installation("material.backdrop_animation", null);
+        } catch (Throwable error) {
+            HookDiagnostics.installation("material.backdrop_animation", error);
+            log(Log.WARN, TAG, "Backdrop animation hook unavailable", error);
+        }
+    }
+
+    private static void beginPopupMaterialClose(Object popup) {
+        PopupMaterialBinding binding = POPUP_MATERIAL_SESSIONS.get(popup);
+        if (binding != null && binding.isCurrent()) binding.closing = true;
+    }
+
+    private static void constrainPopupBackdropAnimation(Object value, Object animation) {
+        if (!(value instanceof View) || !(animation instanceof ObjectAnimator)) return;
+        View backdrop = (View) value;
+        WeakReference<PopupMaterialBinding> owner = BACKDROP_CONTROLLERS.get(backdrop);
+        PopupMaterialBinding binding = owner == null ? null : owner.get();
+        if (binding == null || !binding.isCurrent() || !binding.hidesBackdrop()
+                || binding.controlledBackdrop.get() != backdrop) return;
+        ((ObjectAnimator) animation).setFloatValues(0f, 0f);
+        backdrop.setAlpha(0f);
     }
 
     private void installGlassSourceHooks(ClassLoader loader) {
@@ -419,6 +479,12 @@ public final class LauncherSloganModule extends XposedModule {
                 if (binding == null || !binding.isCurrent() || binding.session.style() != MenuStyle.GLASS
                         || Build.VERSION.SDK_INT < 33 || Looper.myLooper() != Looper.getMainLooper()
                         || !(chain.getArg(1) instanceof View)) return chain.proceed();
+                if (!binding.session.disableBackdrop()) {
+                    // This View is also the visible full-screen backdrop. Keep its native
+                    // blurred sources when the user has not disabled that backdrop.
+                    binding.rawSource.nativeFallback("native_backdrop_enabled");
+                    return chain.proceed();
+                }
                 View nativeBlur = (View) chain.getArg(1);
                 if (binding.rawSource.attempted()) {
                     if (binding.rawSourceOwner.get() != nativeBlur) binding.rawSource.fail("raw_owner_changed");
@@ -450,6 +516,7 @@ public final class LauncherSloganModule extends XposedModule {
                         && !((View) popup).isAttachedToWindow() && ((View) popup).getVisibility() == View.INVISIBLE
                         && nativeBlur.getParent() == null && !nativeBlur.isAttachedToWindow();
                 PopupRawSourceState.Route route = binding.rawSource.route(binding.session.style(),
+                        binding.session.disableBackdrop(),
                         Build.VERSION.SDK_INT, binding.isCurrent(), true, excluded, nativeWorkspaceRepair,
                         desktop.getWidth(), desktop.getHeight());
                 if (route == PopupRawSourceState.Route.NATIVE) return chain.proceed();
@@ -938,10 +1005,23 @@ public final class LauncherSloganModule extends XposedModule {
             if (first instanceof Error) throw (Error) first;
             if (first != null) throw new IllegalStateException("Unable to restore popup material", first);
         }
+
+        void report(String operation) {
+            if (first == null) return;
+            // These callbacks run inside native listener dispatch/removal. Reporting must
+            // not prevent the next native listener or the caller's finish() from running.
+            try {
+                HookDiagnostics.failure(operation, first);
+                Log.w(TAG, "Unable to restore popup material: " + operation, first);
+            } catch (Throwable ignored) {
+                // Diagnostics are best-effort at the framework callback boundary.
+            }
+        }
     }
 
     private static void schedulePopupMaterialCleanup(
             Object popup, Object animationArg, PopupMaterialBinding binding) {
+        if (binding != null && binding.isCurrent()) binding.closing = true;
         if (!(animationArg instanceof AnimatorSet) || binding == null) {
             return;
         }
@@ -956,7 +1036,7 @@ public final class LauncherSloganModule extends XposedModule {
                 CleanupFailures failures = new CleanupFailures();
                 failures.run(() -> clearPopupMaterialState(popup, binding));
                 failures.run(() -> animation.removeListener(this));
-                failures.throwIfAny();
+                failures.report("material.close_cleanup");
             }
 
             @Override
@@ -993,7 +1073,6 @@ public final class LauncherSloganModule extends XposedModule {
         } finally {
             if (POPUP_MATERIAL_SESSIONS.get(popup) == binding) {
                 ORIGINAL_BLUR_ALPHA.remove(popup);
-                ORIGINAL_ADD_BLUR.remove(popup);
                 POPUP_MATERIAL_SESSIONS.remove(popup);
             }
             failures.run(binding::release);
@@ -1029,6 +1108,7 @@ public final class LauncherSloganModule extends XposedModule {
         final PopupRawSourceState rawSource = new PopupRawSourceState(glassRawSourceHookReady);
         ViewTreeObserver observer;
         GlassPanelDrawable glass;
+        boolean closing;
         boolean released;
 
         PopupMaterialBinding(Object popup, PopupMaterialSession session) {
@@ -1040,6 +1120,10 @@ public final class LauncherSloganModule extends XposedModule {
             Object owner = popup.get();
             return !released && session.isActive() && owner != null
                     && POPUP_MATERIAL_SESSIONS.get(owner) == this;
+        }
+
+        boolean hidesBackdrop() {
+            return session.disableBackdrop();
         }
 
         void bindPanel(View view) {
@@ -1141,9 +1225,14 @@ public final class LauncherSloganModule extends XposedModule {
         }
 
         @Override public void onViewDetachedFromWindow(View view) {
+            CleanupFailures failures = new CleanupFailures();
             Object owner = popup.get();
-            if (owner != null) clearPopupMaterialState(owner, this);
-            else release();
+            if (owner != null) {
+                closing = true;
+                failures.run(() -> clearPopupMaterialState(owner, this));
+            }
+            else failures.run(this::release);
+            failures.report("material.detach_cleanup");
         }
 
         private void detachListeners() {
@@ -1398,7 +1487,7 @@ public final class LauncherSloganModule extends XposedModule {
 
     private static void preparePopupBackdrop(Object popup) {
         PopupMaterialBinding binding = materialSession(popup);
-        boolean hide = binding.session.style() == MenuStyle.GLASS || binding.session.disableBackdrop();
+        boolean hide = binding.hidesBackdrop();
         Object nativeBlur = readFieldUnchecked(popup, "mPopBlurView");
         if (nativeBlur instanceof View) {
             View view = (View) nativeBlur;
@@ -1534,31 +1623,28 @@ public final class LauncherSloganModule extends XposedModule {
             float nativeTarget = readBooleanField(popup, "mAddPopupBlurView", true)
                     ? 1f : ((View) blur).getAlpha();
             ORIGINAL_BLUR_ALPHA.putIfAbsent(popup, nativeTarget);
-            // finish() also consumes the deferred original-icon callback. Hide only the
-            // visual layer so Launcher can complete its normal close lifecycle.
+            // Native createBlurAnim must still run: it owns blur-service state as well as
+            // animation. Its visual values are constrained separately, never by changing
+            // mAddPopupBlurView/mRemovePopupBlurView or prematurely calling finish().
             ((View) blur).setAlpha(0f);
         }
-        // Skip just the 0 -> 1 opening blur animation. Keep mPopBlurView and
-        // mRemovePopupBlurView intact for the native close animation and cleanup.
-        if (!ORIGINAL_ADD_BLUR.containsKey(popup)) {
-            ORIGINAL_ADD_BLUR.put(popup, readBooleanField(popup, "mAddPopupBlurView", true));
-        }
-        writeField(popup, "mAddPopupBlurView", false);
     }
 
     private static void restorePopupBackdrop(Object popup) {
         CleanupFailures failures = new CleanupFailures();
         Object blur = readFieldUnchecked(popup, "mPopBlurView");
+        PopupMaterialBinding binding = POPUP_MATERIAL_SESSIONS.get(popup);
         Float alpha = ORIGINAL_BLUR_ALPHA.get(popup);
-        if (blur instanceof View && alpha != null) {
+        if (blur instanceof View && alpha != null && binding != null
+                && binding.controlledBackdrop.get() == blur) {
             WeakReference<PopupMaterialBinding> controllerRef = BACKDROP_CONTROLLERS.get((View) blur);
             PopupMaterialBinding controller = controllerRef == null ? null : controllerRef.get();
             if (controller == null || controller.popup.get() == popup) {
-                failures.run(() -> ((View) blur).setAlpha(alpha));
+                // During drag the popup can stay attached after its close animator ends.
+                // Restoring the opening alpha here would resurrect a full-screen snapshot
+                // over the live workspace. Native finish() retains removal/callback ownership.
+                failures.run(() -> ((View) blur).setAlpha(binding.closing ? 0f : alpha));
             }
-        }
-        if (ORIGINAL_ADD_BLUR.containsKey(popup)) {
-            failures.run(() -> writeFieldOrThrow(popup, "mAddPopupBlurView", ORIGINAL_ADD_BLUR.get(popup)));
         }
         failures.throwIfAny();
     }

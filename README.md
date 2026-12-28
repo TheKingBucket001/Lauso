@@ -23,7 +23,7 @@ LauSo 是为 ColorOS 16 系统桌面设计的 LSPosed 模块。它在应用图�
 
 1.0 从桌面菜单到应用内部完成整体焕新：三种菜单风格、统一玻璃控件、长按拖动预览，以及重新整理的配置与调试体系。按应用定制标语的核心用法保持熟悉，界面和交互有了新的面貌。
 
-本页对应 **1.0.0**，下载时请核对 [Releases](https://github.com/TheKingBucket001/Lauso/releases) 中实际发布的版本；旧版本的功能和安装说明以对应 Tag 为准。
+本页对应 **1.0.1**，下载时请核对 [Releases](https://github.com/TheKingBucket001/Lauso/releases) 中实际发布的版本；旧版本的功能和安装说明以对应 Tag 为准。
 
 ## 兼容范围
 

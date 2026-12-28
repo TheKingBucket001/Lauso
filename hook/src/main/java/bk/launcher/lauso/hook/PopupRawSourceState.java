@@ -19,9 +19,13 @@ final class PopupRawSourceState {
         reason = hookAvailable ? "raw_not_requested" : "raw_hook_unavailable";
     }
 
-    Route route(MenuStyle style, int api, boolean current, boolean mainThread,
+    Route route(MenuStyle style, boolean disableBackdrop, int api, boolean current, boolean mainThread,
                 boolean consumersExcluded, boolean nativeWorkspaceRepair, int width, int height) {
         if (released || style != MenuStyle.GLASS || api < 33 || !current || !mainThread) {
+            return Route.NATIVE;
+        }
+        if (!disableBackdrop) {
+            nativeFallback("native_backdrop_enabled");
             return Route.NATIVE;
         }
         // Never retry either the raw path or the original full-screen capture after starting.
