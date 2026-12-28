@@ -118,12 +118,12 @@ jobs:
           cd artifact
           sha256sum -c SHA256SUMS
           python3 - <<'PY'
-          import json, os, subprocess
+          import hashlib, json, os, subprocess
           from pathlib import Path
           expected = json.loads(Path('release-tag.json').read_text())
           tag, repo = expected['tag'], os.environ['GITHUB_REPOSITORY']
           assert tag == os.environ['GITHUB_REF_NAME']
-          def gh(*args): return subprocess.check_output(['gh', *args], text=True)
+          def gh(*args, binary=False): return subprocess.check_output(['gh', *args], text=not binary)
           def api(path): return json.loads(gh('api', f'repos/{repo}/{path}'))
           ref = api(f'git/ref/tags/{tag}')['object']
           assert ref['type'] == 'tag' and ref['sha'] == expected['object']
@@ -132,15 +132,25 @@ jobs:
           verification = obj['verification']
           assert verification['verified'] and verification['reason'] == 'valid' and verification['signature'].startswith('-----BEGIN SSH SIGNATURE-----')
           assert api(f'git/ref/tags/{tag}')['object'] == ref, 'Tag moved during verification'
-          releases = json.loads(gh('api', '--paginate', '--slurp', f'repos/{repo}/releases?per_page=100'))
-          matches = [release for page in releases for release in page if release['tag_name'] == tag]
+          def releases_for_tag():
+              pages = json.loads(gh('api', '--paginate', '--slurp', f'repos/{repo}/releases?per_page=100'))
+              return [release for page in pages for release in page if release['tag_name'] == tag]
+          matches = releases_for_tag()
           assert len(matches) <= 1
           if not matches:
               gh('release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--title', f'LauSo {tag}', '--notes', '')
-              matches = [api(f'releases/tags/{tag}')]
+              matches = releases_for_tag()
+          assert len(matches) == 1
           release = matches[0]
           assert release['draft'], 'Refusing to replace an existing public release'
-          gh('release', 'upload', tag, f'LauSo-{tag}.apk', '--repo', repo)
+          name = f'LauSo-{tag}.apk'
+          assets = [asset for asset in release.get('assets', []) if asset['name'] == name]
+          assert len(assets) <= 1
+          if assets:
+              contents = gh('api', '-H', 'Accept: application/octet-stream', f'repos/{repo}/releases/assets/{assets[0]["id"]}', binary=True)
+              assert hashlib.sha256(contents).digest() == hashlib.sha256(Path(name).read_bytes()).digest(), 'Existing APK differs from the build artifact'
+          else:
+              gh('release', 'upload', tag, name, '--repo', repo)
           if (release.get('body') or '').strip():
               gh('release', 'edit', tag, '--repo', repo, '--draft=false')
           else:
