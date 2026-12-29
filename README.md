@@ -23,7 +23,7 @@ LauSo 是为 ColorOS 16 系统桌面设计的 LSPosed 模块。它在应用图�
 
 1.0 从桌面菜单到应用内部完成整体焕新：三种菜单风格、统一玻璃控件、长按拖动预览，以及重新整理的配置与调试体系。按应用定制标语的核心用法保持熟悉，界面和交互有了新的面貌。
 
-本页对应 **1.0.1**，下载时请核对 [Releases](https://github.com/TheKingBucket001/Lauso/releases) 中实际发布的版本；旧版本的功能和安装说明以对应 Tag 为准。
+本页对应 **1.0.2**，下载时请核对 [Releases](https://github.com/TheKingBucket001/Lauso/releases) 中实际发布的版本；旧版本的功能和安装说明以对应 Tag 为准。
 
 ## 兼容范围
 
@@ -56,9 +56,11 @@ LauSo 让应用专属文字自然融入系统桌面的长按菜单：既能保�
 
 已使用 `bk.launcher.lauso` 的用户可用同签名安装包正常覆盖升级；新版框架内的规则与设置会保留。
 
+首次升级至 1.0.2 后，请打开 LauSo 一次并等待环境检查通过，完成现有配置同步。此后关闭 LauSo 或重启桌面，菜单与规则仍可生效，无需开启关联启动。
+
 ## 安装与启用
 
-1. 从 [Releases](https://github.com/TheKingBucket001/Lauso/releases) 下载对应版本的 APK；1.0.0 的包名为 `bk.launcher.lauso`。
+1. 从 [Releases](https://github.com/TheKingBucket001/Lauso/releases) 下载对应版本的 APK；包名为 `bk.launcher.lauso`。
 2. 打开 LauSo，为新版应用授予 Root 权限。
 3. 在 LSPosed 中启用新版模块，仅勾选“系统桌面” `com.android.launcher`，然后重启设备。
 4. 打开 LauSo，确认环境检查通过。点击加号，填写应用包名和主标语；副标语与点击气泡为可选项，填写后保存。

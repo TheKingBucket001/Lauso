@@ -54,6 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import bk.launcher.lauso.ConfigurationClient;
+import bk.launcher.lauso.ConfigurationContract;
 import bk.launcher.lauso.ModuleConfig;
 import bk.launcher.lauso.MenuContentSettings;
 import bk.launcher.lauso.MenuStyle;
@@ -198,6 +199,9 @@ public final class LauncherSloganModule extends XposedModule {
             log(Log.ERROR, TAG, "Modern API < 101; no hook installed");
             return;
         }
+
+        ConfigurationClient.initialize(new FrameworkConfigurationSource(
+                () -> getRemotePreferences(ConfigurationContract.REMOTE_PREFERENCES_GROUP)));
 
         final Class<?> popupClass;
         HookHandle reorderHook = null;

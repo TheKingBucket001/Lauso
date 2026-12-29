@@ -104,7 +104,6 @@ final class HookDiagnostics {
                         failure(operation, error);
                     }
                 });
-                ConfigurationClient.initialize(applicationContext);
                 initialized = true;
             }
         } catch (Throwable ignored) {

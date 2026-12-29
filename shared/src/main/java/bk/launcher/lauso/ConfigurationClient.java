@@ -1,9 +1,5 @@
 package bk.launcher.lauso;
 
-import android.content.Context;
-import android.database.ContentObserver;
-import android.net.Uri;
-import android.os.Bundle;
 import android.os.Process;
 
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -14,6 +10,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Asynchronous process-local client. Runtime readers only access the immutable snapshot. */
 public final class ConfigurationClient {
+    /** Supplies the framework's read-only distribution of a confirmed configuration document. */
+    public interface Source {
+        /**
+         * Registers change notifications without starting the management application. A failed
+         * registration must leave no listener behind, or a later attempt must be idempotent.
+         */
+        void subscribe(Runnable onChanged) throws Exception;
+
+        /** Returns the complete schema document, or fails when no confirmed copy is available. */
+        String read() throws Exception;
+    }
+
     public interface Listener {
         /** Invoked on the configuration worker, including the current snapshot after registration. */
         void onSnapshotChanged(ModuleConfig snapshot);
@@ -30,15 +38,15 @@ public final class ConfigurationClient {
     private static final CopyOnWriteArrayList<Listener> LISTENERS = new CopyOnWriteArrayList<>();
     private static final AtomicBoolean INITIALIZATION_REQUESTED = new AtomicBoolean();
     private static final AtomicBoolean REFRESH_QUEUED = new AtomicBoolean();
+    private static final AtomicBoolean REFRESH_SIGNALLED = new AtomicBoolean();
     private static final ScheduledThreadPoolExecutor WORKER = createWorker();
     private static volatile ModuleConfig snapshot = ModuleConfig.defaults();
     private static volatile boolean ready;
 
     // These fields are owned exclusively by WORKER.
-    private static Context applicationContext;
-    private static ContentObserver observer;
+    private static Source source;
+    private static boolean subscribed;
     private static ScheduledFuture<?> retry;
-    private static ScheduledFuture<?> reconciliation;
     private static int retryAttempt;
 
     private ConfigurationClient() {
@@ -53,19 +61,13 @@ public final class ConfigurationClient {
         return ready;
     }
 
-    /** Schedules initialization without waiting for the provider or the worker. */
-    public static void initialize(Context context) {
-        if (context == null || !INITIALIZATION_REQUESTED.compareAndSet(false, true)) return;
+    /** Installs one source for this process without waiting for registration or its first read. */
+    public static void initialize(Source initialSource) {
+        if (initialSource == null || !INITIALIZATION_REQUESTED.compareAndSet(false, true)) return;
         try {
             WORKER.execute(() -> {
-                try {
-                    Context appContext = context.getApplicationContext();
-                    applicationContext = appContext == null ? context : appContext;
-                    requestRefresh();
-                } catch (Throwable error) {
-                    INITIALIZATION_REQUESTED.set(false);
-                    notifyFailure("context.initialize", error);
-                }
+                source = initialSource;
+                requestRefresh();
             });
         } catch (Throwable ignored) {
             INITIALIZATION_REQUESTED.set(false);
@@ -90,12 +92,19 @@ public final class ConfigurationClient {
         }
     }
 
-    /** Coalesces a burst into one queued read plus, at most, one read after an active read. */
+    /** An external change starts a fresh, bounded attempt and coalesces notification bursts. */
     public static void requestRefresh() {
-        if (!INITIALIZATION_REQUESTED.get() || !REFRESH_QUEUED.compareAndSet(false, true)) return;
+        queueRefresh(true);
+    }
+
+    private static void queueRefresh(boolean signalled) {
+        if (!INITIALIZATION_REQUESTED.get()) return;
+        if (signalled) REFRESH_SIGNALLED.set(true);
+        if (!REFRESH_QUEUED.compareAndSet(false, true)) return;
         try {
             WORKER.execute(() -> {
                 REFRESH_QUEUED.set(false);
+                if (REFRESH_SIGNALLED.getAndSet(false)) retryAttempt = 0;
                 refreshOnWorker();
             });
         } catch (Throwable ignored) {
@@ -106,7 +115,7 @@ public final class ConfigurationClient {
     /**
      * Explicit asynchronous verification. Runtime rendering must continue using snapshot().
      * The caller may cancel(false) to remove expired work before it starts. Cancellation must
-     * not interrupt an in-flight provider call; its result still uses the normal callback guard.
+     * not interrupt an in-flight source read; its result still uses the normal callback guard.
      */
     public static ScheduledFuture<?> refreshForVerification(VerificationCallback callback) {
         if (callback == null) return null;
@@ -115,6 +124,7 @@ public final class ConfigurationClient {
                 ModuleConfig fresh = null;
                 Throwable failure = null;
                 try {
+                    retryAttempt = 0;
                     fresh = refreshOnWorker();
                     if (fresh == null) failure = new IllegalStateException("Fresh configuration unavailable");
                 } catch (Throwable error) {
@@ -154,23 +164,15 @@ public final class ConfigurationClient {
     }
 
     private static ModuleConfig refreshOnWorker() {
-        if (applicationContext == null) return null;
+        if (source == null) return null;
         if (retry != null) {
             retry.cancel(false);
             retry = null;
         }
-        if (reconciliation != null) {
-            reconciliation.cancel(false);
-            reconciliation = null;
-        }
-        boolean observing = ensureObserver();
+        boolean observing = ensureSubscribed();
         String json;
         try {
-            Bundle response = applicationContext.getContentResolver().call(
-                    Uri.parse(ConfigurationContract.SNAPSHOT_URI),
-                    ConfigurationContract.METHOD_READ_SNAPSHOT, null, null);
-            if (response == null) throw new IllegalStateException("Missing configuration response");
-            json = response.getString(ConfigurationContract.BUNDLE_CONFIG_JSON);
+            json = source.read();
             if (json == null) throw new IllegalStateException("Missing configuration snapshot");
         } catch (Throwable error) {
             notifyFailure("snapshot.read", error);
@@ -188,6 +190,14 @@ public final class ConfigurationClient {
             return null;
         }
 
+        if (ready && next.getRevision() < snapshot.getRevision()) {
+            notifyFailure("snapshot.stale", new IllegalStateException(
+                    "Configuration revision regressed from " + snapshot.getRevision()
+                            + " to " + next.getRevision()));
+            scheduleRetry();
+            return null;
+        }
+
         // Only a fully validated immutable object can replace the current snapshot.
         boolean changed = !ready || !next.equals(snapshot);
         snapshot = next;
@@ -197,63 +207,41 @@ public final class ConfigurationClient {
         }
         if (observing) {
             retryAttempt = 0;
-            scheduleReconciliation();
         } else {
             scheduleRetry();
         }
         return next;
     }
 
-    private static boolean ensureObserver() {
-        if (observer != null) return true;
+    private static boolean ensureSubscribed() {
+        if (subscribed) return true;
         try {
-            // Binder callbacks only enqueue work. Registration and all reads stay on WORKER.
-            ContentObserver candidate = new ContentObserver(null) {
-                @Override
-                public void onChange(boolean selfChange) {
-                    requestRefresh();
-                }
-            };
-            applicationContext.getContentResolver().registerContentObserver(
-                    Uri.parse(ConfigurationContract.SNAPSHOT_URI), false, candidate);
-            observer = candidate;
+            // Framework callbacks only enqueue work. Registration and reads stay on WORKER.
+            source.subscribe(ConfigurationClient::requestRefresh);
+            subscribed = true;
             return true;
         } catch (Throwable error) {
-            notifyFailure("observer.register", error);
+            notifyFailure("source.subscribe", error);
             return false;
         }
     }
 
     private static void scheduleRetry() {
-        if (REFRESH_QUEUED.get() || retry != null) return;
+        if (REFRESH_QUEUED.get() || retry != null || retryAttempt >= 4) return;
         long delay;
-        switch (Math.min(retryAttempt++, 4)) {
+        switch (retryAttempt++) {
             case 0: delay = 250L; break;
             case 1: delay = 1000L; break;
             case 2: delay = 5000L; break;
-            case 3: delay = 15000L; break;
-            default: delay = 30000L;
+            default: delay = 15000L;
         }
         try {
             retry = WORKER.schedule(() -> {
                 retry = null;
-                requestRefresh();
+                queueRefresh(false);
             }, delay, TimeUnit.MILLISECONDS);
         } catch (Throwable error) {
             notifyFailure("snapshot.retry", error);
-        }
-    }
-
-    /** A lost observer notification must not leave this process stale indefinitely. */
-    private static void scheduleReconciliation() {
-        if (REFRESH_QUEUED.get() || reconciliation != null) return;
-        try {
-            reconciliation = WORKER.schedule(() -> {
-                reconciliation = null;
-                requestRefresh();
-            }, 60L, TimeUnit.SECONDS);
-        } catch (Throwable error) {
-            notifyFailure("snapshot.reconcile", error);
         }
     }
 

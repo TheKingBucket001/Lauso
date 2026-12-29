@@ -13,6 +13,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,7 @@ object ConfigurationRepository {
     private const val TAG = "LauSo.Configuration"
     private val lock = Any()
     private val snapshots = MutableStateFlow<ModuleConfig?>(null)
+    private val confirmedListeners = CopyOnWriteArrayList<(ModuleConfig) -> Unit>()
     val current: StateFlow<ModuleConfig?> = snapshots.asStateFlow()
     private val blocked = MutableStateFlow(false)
     val writeBlocked: StateFlow<Boolean> = blocked.asStateFlow()
@@ -48,6 +50,14 @@ object ConfigurationRepository {
     private var updating = false
     private var pendingCommit = false
     private var notificationPending = false
+
+    /** Listeners only enqueue delivery; they must not do IO or call the repository inline. */
+    internal fun addConfirmedSnapshotListener(listener: (ModuleConfig) -> Unit) {
+        synchronized(lock) {
+            if (!confirmedListeners.addIfAbsent(listener)) return
+            snapshots.value?.let { notifyConfirmed(listener, it) }
+        }
+    }
 
     fun read(context: Context): ModuleConfig = access(context) { file ->
         readLocked(file, allowMigration = !pendingCommit && !migrationRetryRequired)
@@ -167,7 +177,21 @@ object ConfigurationRepository {
     private fun publish(value: ModuleConfig): ModuleConfig {
         snapshots.value = value
         blocked.value = false
+        confirmedListeners.forEach { notifyConfirmed(it, value) }
         return value
+    }
+
+    private fun notifyConfirmed(listener: (ModuleConfig) -> Unit, snapshot: ModuleConfig) {
+        try {
+            listener(snapshot)
+        } catch (failure: Throwable) {
+            // Delivery cannot turn a confirmed local write into an apparent storage failure.
+            try {
+                Log.w(TAG, "Confirmed snapshot listener failed:${failure.javaClass.simpleName}")
+            } catch (_: Throwable) {
+                // Diagnostic failure cannot alter the confirmed local storage result either.
+            }
+        }
     }
 
     private fun commitLocked(file: AtomicFile, previousRevision: Long, next: ModuleConfig, encoded: ByteArray): ModuleConfig {

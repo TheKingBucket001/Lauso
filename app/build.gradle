@@ -60,8 +60,8 @@ android {
         applicationId 'bk.launcher.lauso'
         minSdk 26
         targetSdk 36
-        versionCode 13
-        versionName '1.0.1'
+        versionCode 14
+        versionName '1.0.2'
     }
 
     signingConfigs {
@@ -141,6 +141,7 @@ tasks.register('signRelease') {
 dependencies {
     implementation project(':shared')
     runtimeOnly project(':hook')
+    implementation 'io.github.libxposed:service:102.0.0'
     implementation 'androidx.activity:activity-compose:1.12.4'
     implementation 'androidx.compose.animation:animation:1.11.2'
     implementation 'androidx.emoji2:emoji2:1.4.0'

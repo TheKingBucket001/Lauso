@@ -10,6 +10,9 @@ public final class ConfigurationContract {
     public static final String METHOD_READ_SNAPSHOT = "read_snapshot";
     public static final String SNAPSHOT_URI = "content://" + AUTHORITY + "/snapshot";
     public static final String BUNDLE_CONFIG_JSON = "config_json";
+    // A read-only distribution copy. Repository storage remains the only writable authority.
+    public static final String REMOTE_PREFERENCES_GROUP = "confirmed_configuration_v2";
+    public static final String REMOTE_SNAPSHOT_KEY = "snapshot";
     public static final int SCHEMA_VERSION = 2;
     public static final int MAX_CONFIG_BYTES = 128 * 1024;
     public static final int MAX_RULES = 64;

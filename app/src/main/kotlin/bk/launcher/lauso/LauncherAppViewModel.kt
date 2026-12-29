@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.supervisorScope
+import java.util.concurrent.atomic.AtomicReference
 
 internal enum class Page { MAIN, EDIT, ABOUT }
 
@@ -37,10 +38,15 @@ internal sealed interface UiEvent {
 }
 
 /** Owns persisted settings and in-flight commands across Activity configuration changes. */
-internal class LauncherAppViewModel(
+internal class LauncherAppViewModel internal constructor(
     application: Application,
     private val savedState: SavedStateHandle,
+    private val awaitDelivery: (ModuleConfig) -> Boolean,
 ) : AndroidViewModel(application) {
+    constructor(application: Application, savedState: SavedStateHandle) : this(
+        application, savedState, { ConfigurationDistribution.awaitDelivery(it) },
+    )
+
     private enum class Operation { RULE, SETTING, REFRESH, RELOAD }
 
     private val context get() = getApplication<Application>()
@@ -142,23 +148,27 @@ internal class LauncherAppViewModel(
         verificationJob = viewModelScope.launch {
             var snapshotRead = false
             try {
-                readAndApplySettingsSnapshot(allowMigrationRetry)
+                val snapshot = readAndApplySettingsSnapshot(allowMigrationRetry)
                 snapshotRead = true
 
-                val (root, hookReady) = supervisorScope {
+                val (root, hook) = supervisorScope {
                     val rootResult = async {
                         runInterruptible(Dispatchers.IO) { RootAccess.check() }
                     }
-                    val hookReady = runInterruptible(Dispatchers.IO) {
-                        waitForLauncherVerification(context)
+                    val hook = runInterruptible(Dispatchers.IO) {
+                        val delivered = awaitDelivery(snapshot)
+                        delivered to (delivered && waitForLauncherVerification(context))
                     }
-                    rootResult.await() to hookReady
+                    rootResult.await() to hook
                 }
+                val (delivered, hookReady) = hook
                 publishGateState(GateState(
                     checking = false,
                     hookReady = hookReady,
                     rootReady = root.granted,
-                    hookMessage = if (hookReady) {
+                    hookMessage = if (!delivered) {
+                        "设置已读取，尚未同步到桌面，请重新检查"
+                    } else if (hookReady) {
                         "Launcher 已对本次检查回执"
                     } else {
                         "未收到 Launcher 当前回执。请确认已在 LSPosed 启用 LauSo 的 Launcher 作用域，并重启 Launcher。"
@@ -347,9 +357,9 @@ internal class LauncherAppViewModel(
             Operation.RULE,
             expectedRevision = expectedRevision,
             transform = { it.withRules(next) },
-            onSuccess = {
+            onSuccess = { delivered ->
                 navigate(Page.MAIN)
-                message("已保存")
+                savedMessage(delivered, "已保存")
             },
         )
     }
@@ -363,9 +373,9 @@ internal class LauncherAppViewModel(
             Operation.RULE,
             expectedRevision = expectedRevision,
             transform = { it.withRules(next) },
-            onSuccess = {
+            onSuccess = { delivered ->
                 navigate(Page.MAIN)
-                message("已删除")
+                savedMessage(delivered, "已删除")
             },
         )
     }
@@ -382,7 +392,7 @@ internal class LauncherAppViewModel(
         runConfigOperation(
             Operation.SETTING,
             transform = { it.withBoolean(key, enabled) },
-            onSuccess = { message("菜单外观偏好已保存，重新打开菜单后生效") },
+            onSuccess = { delivered -> savedMessage(delivered, "菜单外观偏好已保存，重新打开菜单后生效") },
         )
     }
 
@@ -391,7 +401,7 @@ internal class LauncherAppViewModel(
         runConfigOperation(
             Operation.SETTING,
             transform = { it.withMenuStyle(style) },
-            onSuccess = { message("菜单风格已保存，重新打开菜单后生效") },
+            onSuccess = { delivered -> savedMessage(delivered, "菜单风格已保存，重新打开菜单后生效") },
         )
     }
 
@@ -402,7 +412,7 @@ internal class LauncherAppViewModel(
         runConfigOperation(
             Operation.SETTING,
             transform = { it.withBoolean(ConfigurationContract.menuBooleanKey(option), enabled) },
-            onSuccess = { message("菜单内容偏好已保存，重新打开菜单后生效") },
+            onSuccess = { delivered -> savedMessage(delivered, "菜单内容偏好已保存，重新打开菜单后生效") },
         )
     }
 
@@ -421,28 +431,56 @@ internal class LauncherAppViewModel(
 
     private fun canWrite() = canManageSettings
 
+    private fun savedMessage(delivered: Boolean, confirmedMessage: String) {
+        message(if (delivered) confirmedMessage
+            else "设置已保存，但尚未同步到桌面，请重新检查", long = !delivered)
+    }
+
     private fun runConfigOperation(kind: Operation, expectedRevision: Long = snapshotRevision,
-        transform: (ModuleConfig) -> ModuleConfig, onSuccess: () -> Unit) {
+        transform: (ModuleConfig) -> ModuleConfig, onSuccess: (Boolean) -> Unit) {
         operation = kind
         viewModelScope.launch {
+            val committed = AtomicReference<ModuleConfig?>()
+            var completionHandled = false
             try {
                 val next = runInterruptible(Dispatchers.IO) {
                     ConfigurationRepository.update(context, expectedRevision, transform)
+                        .also { committed.set(it) }
                 }
                 applySettingsSnapshot(next)
                 DebugRuntime.event("configuration_commit", "operation=$kind;revision=${next.revision}")
-                onSuccess()
+                val delivered = runInterruptible(Dispatchers.IO) {
+                    awaitDelivery(next)
+                }
+                completionHandled = true
+                onSuccess(delivered)
             } catch (cancelled: CancellationException) {
-                recordSettingsFailure()
-                if (kind == Operation.RULE) editorNeedsReload = true
+                val confirmed = committed.get()
+                if (confirmed == null) {
+                    recordSettingsFailure()
+                    if (kind == Operation.RULE) editorNeedsReload = true
+                } else if (!completionHandled) {
+                    applySettingsSnapshot(confirmed)
+                    completionHandled = true
+                    onSuccess(false)
+                }
                 throw cancelled
             } catch (error: Exception) {
-                recordSettingsFailure()
-                if (kind == Operation.RULE) editorNeedsReload = true
-                DebugRuntime.event("configuration_commit_failed", "operation=$kind;error=${error.javaClass.simpleName}")
-                message(if (error is ConfigurationCommitUnconfirmedException) {
-                    "保存结果尚未确认，请重新读取设置"
-                } else "保存失败或配置已发生变化，请重新读取设置", long = true)
+                val confirmed = committed.get()
+                if (confirmed != null) {
+                    if (!completionHandled) {
+                        applySettingsSnapshot(confirmed)
+                        completionHandled = true
+                        onSuccess(false)
+                    }
+                } else {
+                    recordSettingsFailure()
+                    if (kind == Operation.RULE) editorNeedsReload = true
+                    DebugRuntime.event("configuration_commit_failed", "operation=$kind;error=${error.javaClass.simpleName}")
+                    message(if (error is ConfigurationCommitUnconfirmedException) {
+                        "保存结果尚未确认，请重新读取设置"
+                    } else "保存失败或配置已发生变化，请重新读取设置", long = true)
+                }
             } finally {
                 operation = null
             }
